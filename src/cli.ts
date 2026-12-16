@@ -37,6 +37,7 @@ Options:
   --lock <file>                        Lock file for verify (default: ${DEFAULT_LOCK_NAME})
   --out <file>                         Lock file written by pin (default: ${DEFAULT_LOCK_NAME})
   --force                              Let pin overwrite an existing lock file
+  --require-files                      scan: exit 2 when no config file is found, so a moved config cannot pass silently
   --version, --help
 
 Use "-" as the tools file to read it from standard input.
@@ -54,17 +55,18 @@ interface Options {
   lock: string | undefined;
   out: string | undefined;
   force: boolean;
+  requireFiles: boolean;
   help: boolean;
   version: boolean;
 }
 
 const VALUE_FLAGS = new Set(["--format", "--fail-on", "--config", "--lock", "--out"]);
-const BOOLEAN_FLAGS = new Set(["--json", "--sarif", "--force", "--help", "-h", "--version", "-v"]);
+const BOOLEAN_FLAGS = new Set(["--json", "--sarif", "--force", "--require-files", "--help", "-h", "--version", "-v"]);
 const ALL_FLAGS = [...VALUE_FLAGS, ...BOOLEAN_FLAGS];
 const COMMANDS = ["scan", "pin", "verify", "lint-tools", "rules", "explain"];
 
 export function parseOptions(argv: string[]): Options {
-  const options: Options = { command: undefined, args: [], format: undefined, failOn: undefined, config: undefined, lock: undefined, out: undefined, force: false, help: false, version: false };
+  const options: Options = { command: undefined, args: [], format: undefined, failOn: undefined, config: undefined, lock: undefined, out: undefined, force: false, requireFiles: false, help: false, version: false };
   let shortcut: Format | undefined;
   let rest = false;
   for (let i = 0; i < argv.length; i++) {
@@ -104,6 +106,7 @@ export function parseOptions(argv: string[]): Options {
       if (shortcut !== undefined && shortcut !== wanted) throw new UsageError("Use only one of --json and --sarif.");
       shortcut = wanted;
     } else if (name === "--force") options.force = true;
+    else if (name === "--require-files") options.requireFiles = true;
     else if (name === "--help" || name === "-h") options.help = true;
     else options.version = true;
   }
@@ -200,6 +203,7 @@ export function main(argv: string[], io: Io): number {
         findings: result.findings,
         suppressed: result.suppressed,
       };
+      if (options.requireFiles && result.files.length === 0) throw new UsageError("--require-files: no MCP config files were found.");
       io.out(render(output, format));
       return exitCodeFor(output, options.failOn ?? "error");
     }

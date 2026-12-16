@@ -92,6 +92,30 @@ test("scan: a clean config exits 0", () => {
   }
 });
 
+test("scan: a directory without config files passes but says nothing was checked; --require-files makes it an error", () => {
+  const { dir, done } = project({ "README.md": "hello" });
+  try {
+    const plain = cli(dir, ["scan"]);
+    assert.equal(plain.code, 0);
+    assert.match(plain.out, /nothing was checked/);
+    const strict = cli(dir, ["scan", "--require-files"]);
+    assert.equal(strict.code, 2);
+    assert.match(strict.err, /no MCP config files were found/);
+    assert.equal(strict.out, "");
+  } finally {
+    done();
+  }
+});
+
+test("scan: --require-files does not change a run that found a file", () => {
+  const { dir, done } = project({ ".mcp.json": good });
+  try {
+    assert.equal(cli(dir, ["scan", "--require-files"]).code, 0);
+  } finally {
+    done();
+  }
+});
+
 test("scan: --fail-on warn turns a warning into exit 1, and the default error does not", () => {
   const { dir, done } = project({ ".mcp.json": JSON.stringify({ mcpServers: { m: { command: "npx", args: ["-y", "pkg"] } } }) });
   try {
