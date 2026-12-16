@@ -1,9 +1,10 @@
 import { STRUCTURAL_RULES } from "../configs.js";
 import type { RuleInfo } from "../types.js";
 import type { CrossRule, Rule } from "./types.js";
+import { shellWrapper } from "./shell-wrapper.js";
 import { unpinnedPackage } from "./unpinned-package.js";
 
-export const RULES: Rule[] = [unpinnedPackage];
+export const RULES: Rule[] = [unpinnedPackage, shellWrapper];
 export const CROSS_RULES: CrossRule[] = [];
 
 export function allRuleInfos(): RuleInfo[] {

@@ -1,5 +1,6 @@
 import type { Pair, ServerEntry } from "../src/configs.js";
 import type { Report, Rule } from "../src/rules/types.js";
+import type { Severity } from "../src/types.js";
 
 export interface ServerInput {
   name?: string;
@@ -40,8 +41,8 @@ export function server(input: ServerInput): ServerEntry {
 }
 
 /** Runs one rule on one server and returns what it reported. */
-export function run(rule: Rule, input: ServerInput): Report[] {
-  const reports: Report[] = [];
-  rule.check(server(input), (r) => reports.push(r));
+export function run(rule: Rule, input: ServerInput): Array<Report & { severity: Severity }> {
+  const reports: Array<Report & { severity: Severity }> = [];
+  rule.check(server(input), (r) => reports.push({ ...r, severity: r.severity ?? rule.info.severity }));
   return reports;
 }
