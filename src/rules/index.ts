@@ -18,3 +18,8 @@ export const CROSS_RULES: CrossRule[] = [duplicateServerNames];
 export function allRuleInfos(): RuleInfo[] {
   return [...RULES.map((r) => r.info), ...CROSS_RULES.map((r) => r.info), ...STRUCTURAL_RULES];
 }
+
+/** Every rule id a config file may refer to. */
+export function knownRuleIds(): string[] {
+  return allRuleInfos().map((r) => r.id);
+}
