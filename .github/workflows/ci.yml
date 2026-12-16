@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Smoke test the built CLI on the examples
+        run: |
+          node dist/bin.js --version
+          node dist/bin.js rules
+          # The example project has findings, so exit code 1 is the expected result.
+          code=0; node dist/bin.js scan examples/project || code=$?; test "$code" = 1
+          node dist/bin.js pin examples/tools/tools.json --out "$RUNNER_TEMP/tools.lock.json"
+          node dist/bin.js verify examples/tools/tools.json --lock "$RUNNER_TEMP/tools.lock.json"
+          code=0; node dist/bin.js verify examples/tools/tools.drifted.json --lock "$RUNNER_TEMP/tools.lock.json" || code=$?; test "$code" = 1
