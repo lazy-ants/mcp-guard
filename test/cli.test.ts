@@ -358,6 +358,26 @@ test("rules lists every rule of every command", () => {
   }
 });
 
+test("rules --json is a machine-readable catalog that matches the table", () => {
+  const { dir, done } = project();
+  try {
+    const rules = JSON.parse(cli(dir, ["rules", "--json"]).out) as Array<{ id: string; group: string; severity: string; source: string; fix: string }>;
+    const table = cli(dir, ["rules"]).out;
+    assert.ok(rules.length >= 25);
+    assert.equal(new Set(rules.map((r) => r.id)).size, rules.length, "ids are unique");
+    for (const r of rules) {
+      assert.ok(table.includes(r.id));
+      assert.ok(["scan", "verify", "lint-tools"].includes(r.group));
+      assert.ok(["error", "warn", "info"].includes(r.severity));
+      assert.ok(r.source === "heuristic" || r.source === "structural" || r.source.startsWith("https://"), `${r.id}: ${r.source}`);
+      assert.ok(r.fix.length > 0);
+    }
+    assert.equal(cli(dir, ["rules", "--sarif"]).code, 2);
+  } finally {
+    done();
+  }
+});
+
 test("explain prints the reasoning and the source; an unknown id suggests a close one", () => {
   const { dir, done } = project();
   try {

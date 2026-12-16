@@ -182,7 +182,8 @@ export function main(argv: string[], io: Io): number {
     if (!COMMANDS.includes(options.command)) throw new UsageError(`Unknown command "${printable(options.command)}".${suggest(options.command, COMMANDS)} Run mcp-guard --help.`);
 
     if (options.command === "rules") {
-      io.out(listRules());
+      if (options.format !== undefined && options.format !== "json" && options.format !== "table") throw new UsageError("rules supports --format table or json.");
+      io.out(options.format === "json" ? `${JSON.stringify(catalog(), null, 2)}\n` : listRules());
       return 0;
     }
     if (options.command === "explain") {
