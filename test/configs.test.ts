@@ -21,7 +21,7 @@ function load(content: string) {
   }
 }
 
-test("Claude Code style .mcp.json: stdio and http servers", () => {
+test("project-level .mcp.json: stdio and http servers", () => {
   const result = load(
     JSON.stringify({
       mcpServers: {
