@@ -78,8 +78,8 @@ export interface Discovered {
   skipped: Array<{ path: string; reason: string }>;
 }
 
-function display(path: string): string {
-  const rel = relative(process.cwd(), path);
+function display(path: string, cwd: string): string {
+  const rel = relative(cwd, path);
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : path;
 }
 
@@ -93,12 +93,12 @@ function isInside(root: string, candidate: string): boolean {
  * A file is taken as is. A directory is searched for the known file names only;
  * it is never walked, and a symlink that leaves the directory is skipped.
  */
-export function discover(paths: string[]): Discovered {
+export function discover(paths: string[], cwd: string = process.cwd()): Discovered {
   const files: string[] = [];
   const skipped: Discovered["skipped"] = [];
   const targets = paths.length > 0 ? paths : ["."];
   for (const target of targets) {
-    const absolute = resolve(target);
+    const absolute = resolve(cwd, target);
     let info;
     try {
       info = statSync(absolute);
@@ -124,11 +124,11 @@ export function discover(paths: string[]): Discovered {
         try {
           real = realpathSync(candidate);
         } catch {
-          skipped.push({ path: display(candidate), reason: "broken symlink" });
+          skipped.push({ path: display(candidate, cwd), reason: "broken symlink" });
           continue;
         }
         if (!isInside(root, real)) {
-          skipped.push({ path: display(candidate), reason: "symlink points outside the scanned directory" });
+          skipped.push({ path: display(candidate, cwd), reason: "symlink points outside the scanned directory" });
           continue;
         }
         if (!statSync(real).isFile()) continue;
@@ -144,7 +144,7 @@ export function discover(paths: string[]): Discovered {
     seen.add(f);
     return true;
   });
-  return { files: unique.map(display), skipped };
+  return { files: unique.map((f) => display(f, cwd)), skipped };
 }
 
 export interface LoadedConfig {
@@ -201,17 +201,18 @@ function normalise(name: string, raw: unknown, file: string, pointer: string): S
 }
 
 /** Reads one file and normalises every server in it. Problems become findings; nothing throws. */
-export function loadConfig(path: string, maxBytes: number = DEFAULT_LIMITS.maxBytes): LoadedConfig {
-  const file = display(resolve(path));
+export function loadConfig(path: string, maxBytes: number = DEFAULT_LIMITS.maxBytes, cwd: string = process.cwd()): LoadedConfig {
+  const absolutePath = resolve(cwd, path);
+  const file = display(absolutePath, cwd);
   const result: LoadedConfig = { file, servers: [], findings: [] };
   let text: string;
   try {
-    const size = statSync(path).size;
+    const size = statSync(absolutePath).size;
     if (size > maxBytes) {
       result.findings.push(structural(file, "config-parse-error", "error", `File is larger than ${maxBytes} bytes and was not read.`, "Scan a smaller file."));
       return result;
     }
-    text = readFileSync(path, "utf8");
+    text = readFileSync(absolutePath, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code ?? "unknown";
     result.findings.push(structural(file, "config-parse-error", "error", `File could not be read (${code}).`, "Check the path and permissions."));

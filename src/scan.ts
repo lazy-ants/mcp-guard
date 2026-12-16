@@ -21,6 +21,8 @@ export interface ScanResult {
 export interface ScanOptions {
   paths: string[];
   config: GuardConfig;
+  /** Base for relative paths and for the file names shown in findings. Defaults to the process directory. */
+  cwd?: string;
   /** Replaces the built-in rules. Meant for tests. */
   rules?: Rule[];
 }
@@ -30,11 +32,39 @@ function order(a: Finding, b: Finding): number {
 }
 
 /**
+ * Applies severity overrides and the allow-list, scrubs known secrets from every string and
+ * sorts the result. Shared by every command so they all behave the same way.
+ */
+export function applyGuardConfig(raw: Finding[], config: GuardConfig, secrets: Set<string> = new Set()): { findings: Finding[]; suppressed: Suppressed[] } {
+  const findings: Finding[] = [];
+  const suppressed: Suppressed[] = [];
+  for (const finding of raw) {
+    const level = config.rules.get(finding.ruleId);
+    if (level === "off") continue;
+    const cleaned: Finding = {
+      ...finding,
+      severity: level ?? finding.severity,
+      message: scrub(finding.message, secrets),
+      fix: scrub(finding.fix, secrets),
+      target: scrub(finding.target, secrets),
+      pointer: scrub(finding.pointer, secrets),
+    };
+    const allowed = findAllowEntry(config, cleaned);
+    if (allowed !== undefined) suppressed.push({ finding: cleaned, reason: allowed.reason });
+    else findings.push(cleaned);
+  }
+  findings.sort(order);
+  suppressed.sort((a, b) => order(a.finding, b.finding));
+  return { findings, suppressed };
+}
+
+/**
  * Finds the config files, reads them (never starts anything), runs the rules and applies
  * the allow-list and severity overrides. Pure with respect to the network and processes.
  */
 export function scan(options: ScanOptions): ScanResult {
-  const { files, skipped } = discover(options.paths);
+  const cwd = options.cwd ?? process.cwd();
+  const { files, skipped } = discover(options.paths, cwd);
   const rules = options.rules ?? RULES;
   const secrets = new Set<string>();
   const raw: Finding[] = [];
@@ -54,7 +84,7 @@ export function scan(options: ScanOptions): ScanResult {
   };
 
   for (const path of files) {
-    const loaded = loadConfig(path);
+    const loaded = loadConfig(path, undefined, cwd);
     raw.push(...loaded.findings);
     servers.push(...loaded.servers);
     for (const server of loaded.servers) {
@@ -65,24 +95,6 @@ export function scan(options: ScanOptions): ScanResult {
     for (const rule of CROSS_RULES) rule.checkAll(servers, (server, report) => add(server, rule.info.id, rule.info.severity, rule.info.fix, report));
   }
 
-  const findings: Finding[] = [];
-  const suppressed: Suppressed[] = [];
-  for (const finding of raw) {
-    const level = options.config.rules.get(finding.ruleId);
-    if (level === "off") continue;
-    const cleaned: Finding = {
-      ...finding,
-      severity: level ?? finding.severity,
-      message: scrub(finding.message, secrets),
-      fix: scrub(finding.fix, secrets),
-      target: scrub(finding.target, secrets),
-      pointer: scrub(finding.pointer, secrets),
-    };
-    const allowed = findAllowEntry(options.config, cleaned);
-    if (allowed !== undefined) suppressed.push({ finding: cleaned, reason: allowed.reason });
-    else findings.push(cleaned);
-  }
-  findings.sort(order);
-  suppressed.sort((a, b) => order(a.finding, b.finding));
+  const { findings, suppressed } = applyGuardConfig(raw, options.config, secrets);
   return { files, skipped, servers: servers.length, findings, suppressed };
 }
