@@ -14,6 +14,7 @@ First release.
 - Output as a table, JSON, GitHub annotations and SARIF 2.1.0 with stable fingerprints and suppressions. Secrets are never printed; control characters are neutralised.
 - `.mcp-guard.json` with strict validation, rule overrides and an allow-list that requires a reason.
 - `rules` and `explain`, with the source page for each rule.
+- `--require-files`, to fail a scan that finds no config file, and `rules --json`.
 - A library entry point.
 
 ### Known limits

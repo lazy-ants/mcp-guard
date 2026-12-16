@@ -44,13 +44,13 @@ mcp-guard rules                    list every rule
 mcp-guard explain <rule-id>        show the reasoning and the source for a rule
 ```
 
-Options: `--format table|json|sarif|github` (or `--json`, `--sarif`), `--fail-on error|warn|info`, `--config <file>`, `--lock <file>`, `--out <file>`, `--force`. Use `-` as the tools file to read standard input.
+Options: `--format table|json|sarif|github` (or `--json`, `--sarif`), `--fail-on error|warn|info`, `--config <file>`, `--lock <file>`, `--out <file>`, `--force`, `--require-files`. `rules --json` prints the catalog for tooling. Use `-` as the tools file to read standard input.
 
 Exit codes: `0` nothing at or above the threshold, `1` findings at or above it, `2` bad usage or unreadable input. The default threshold is `error` for `scan` and `lint-tools`, and `warn` for `verify`, because a new or removed tool is something to look at before you carry on.
 
 ### What `scan` reads
 
-With a directory, `scan` looks for these files directly inside it and in `.vscode/` and `.cursor/`: `.mcp.json`, `mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json` and `claude_desktop_config.json`. It does not walk the tree. Pass a file path to read a file with any other name. Symlinks that point outside the scanned directory are skipped and reported as skipped.
+With a directory, `scan` looks for these files directly inside it and in `.vscode/` and `.cursor/`: `.mcp.json`, `mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json` and `claude_desktop_config.json`. It does not walk the tree. Pass a file path to read a file with any other name. Symlinks that point outside the scanned directory are skipped and reported as skipped. A directory with none of these files passes with the message "No MCP config files were found, so nothing was checked"; add `--require-files` in CI to make that an error (exit 2), so a renamed or moved config cannot pass unnoticed.
 
 The shapes understood are the ones the clients document: an `mcpServers` object (the common layout, also used by Cursor and by the desktop app) or a `servers` object (VS Code, which also has `inputs`). Entries have a `command`, `args` and `env` for a local process, or a `url` and `headers` for a remote server. Comments and trailing commas are accepted, as VS Code does. A file with neither object is reported as `unrecognized-config` (info), not guessed at.
 
@@ -178,7 +178,7 @@ Put a `.mcp-guard.json` in the directory you run from, or pass `--config`. Unkno
 - uses: actions/setup-node@v7
   with:
     node-version: 22
-- run: npx github:lazy-ants/mcp-guard scan --fail-on warn --format github
+- run: npx github:lazy-ants/mcp-guard scan --fail-on warn --require-files --format github
 ```
 
 `--format github` prints workflow annotations. `--sarif` writes SARIF 2.1.0 with stable fingerprints and suppressions, for upload to code scanning. Control characters in names and text are neutralised in every output format, so a hostile config cannot forge extra annotation lines or move the terminal cursor.
