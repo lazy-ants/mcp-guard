@@ -78,7 +78,9 @@ export function formatTable(output: Output): string {
   }
   const s = summarise(output);
   lines.push("");
-  lines.push(output.findings.length === 0 ? `No findings in ${output.files.length} file(s).` : `${s.error} error(s), ${s.warn} warning(s), ${s.info} info`);
+  if (output.findings.length > 0) lines.push(`${s.error} error(s), ${s.warn} warning(s), ${s.info} info`);
+  else if (output.command === "scan" && output.files.length === 0) lines.push("No MCP config files were found, so nothing was checked. Pass a path to a config file to read it.");
+  else lines.push(`No findings in ${output.stats}.`);
   if (s.suppressed > 0) lines.push(`${s.suppressed} finding(s) allowed by the config (see --json for the reasons).`);
   return `${lines.join("\n")}\n`;
 }

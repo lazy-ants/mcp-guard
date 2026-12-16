@@ -43,7 +43,15 @@ test("table output shows header, location, message and fix", () => {
 });
 
 test("table output for a clean scan says so", () => {
-  assert.match(formatTable(output([])), /No findings in 1 file\(s\)\./);
+  assert.match(formatTable(output([])), /No findings in /);
+});
+
+test("a clean scan names what was checked, and a scan that found no files does not claim a pass", () => {
+  assert.match(formatTable(output([], { stats: "1 file(s), 4 server(s)" })), /No findings in 1 file\(s\), 4 server\(s\)\./);
+  const empty = formatTable(output([], { files: [], stats: "0 file(s), 0 server(s)" }));
+  assert.match(empty, /No MCP config files were found, so nothing was checked/);
+  assert.ok(!/No findings/.test(empty));
+  assert.match(formatTable(output([], { command: "lint-tools", files: ["tools.json"], stats: "3 tool(s)" })), /No findings in 3 tool\(s\)\./);
 });
 
 test("table output mentions skipped files and suppressed findings", () => {
