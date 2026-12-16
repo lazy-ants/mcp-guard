@@ -297,3 +297,13 @@ test("package.json version, VERSION constant and bin entry agree", () => {
   assert.equal(pkg.bin["mcp-guard"], "dist/bin.js");
   assert.ok(readFileSync(join(process.cwd(), "src", "bin.ts"), "utf8").startsWith("#!/usr/bin/env node"));
 });
+
+test("the package ships only the build and the docs, and its only lifecycle script is the build that a git install needs", () => {
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { files: string[]; scripts: Record<string, string>; devDependencies: Record<string, string>; engines: Record<string, string> };
+  assert.deepEqual([...pkg.files].sort(), ["CHANGELOG.md", "LICENSE", "README.md", "dist"]);
+  const lifecycle = ["preinstall", "install", "postinstall", "prepublish", "prepublishOnly", "prepare", "prepack", "postpack"].filter((name) => pkg.scripts[name] !== undefined);
+  assert.deepEqual(lifecycle, ["prepare"]);
+  assert.equal(pkg.scripts["prepare"], "npm run build");
+  assert.match(pkg.engines["node"] ?? "", /^>=20/);
+  for (const [name, range] of Object.entries(pkg.devDependencies)) assert.match(range, /^[\^~]?\d/, `${name} must come from the registry, not a URL or a path`);
+});
