@@ -1,0 +1,57 @@
+{
+  "name": "@lazy-ants/mcp-guard",
+  "version": "0.1.0",
+  "description": "Static, offline scanner for MCP client configs, with tool-definition pinning and a poisoning linter",
+  "license": "MIT",
+  "author": "Lazy Ants",
+  "homepage": "https://github.com/lazy-ants/mcp-guard#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lazy-ants/mcp-guard.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lazy-ants/mcp-guard/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "security",
+    "supply-chain-security",
+    "static-analysis",
+    "sarif"
+  ],
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "mcp-guard": "dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --import tsx --test test/*.test.ts",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
