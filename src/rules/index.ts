@@ -1,0 +1,11 @@
+import { STRUCTURAL_RULES } from "../configs.js";
+import type { RuleInfo } from "../types.js";
+import type { CrossRule, Rule } from "./types.js";
+import { unpinnedPackage } from "./unpinned-package.js";
+
+export const RULES: Rule[] = [unpinnedPackage];
+export const CROSS_RULES: CrossRule[] = [];
+
+export function allRuleInfos(): RuleInfo[] {
+  return [...RULES.map((r) => r.info), ...CROSS_RULES.map((r) => r.info), ...STRUCTURAL_RULES];
+}

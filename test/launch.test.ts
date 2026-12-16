@@ -1,0 +1,248 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { baseName, hasShellSyntax, inspectInvocation, inspectLaunch, parseArgs, shellSplit } from "../src/launch.js";
+import { parseImage, parseNpmSpec, parsePypiSpec } from "../src/specs.js";
+import { server } from "./helpers.js";
+
+const splits: Array<[string, string[]]> = [
+  ["npx -y pkg", ["npx", "-y", "pkg"]],
+  ["  a   b ", ["a", "b"]],
+  ['a "b c" d', ["a", "b c", "d"]],
+  ["a 'b c' d", ["a", "b c", "d"]],
+  ["a b\\ c", ["a", "b c"]],
+  ['a ""', ["a", ""]],
+  ['"a\\"b"', ['a"b']],
+  ["a=\"x y\"", ["a=x y"]],
+  ["", []],
+];
+for (const [input, expected] of splits) {
+  test(`shellSplit(${JSON.stringify(input)})`, () => assert.deepEqual(shellSplit(input), expected));
+}
+
+const names: Array<[string, string]> = [
+  ["npx", "npx"],
+  ["/usr/local/bin/npx", "npx"],
+  ["C:\\Program Files\\nodejs\\NPX.CMD", "npx"],
+  ["uvx.exe", "uvx"],
+  ["Docker", "docker"],
+];
+for (const [input, expected] of names) test(`baseName(${input})`, () => assert.equal(baseName(input), expected));
+
+test("hasShellSyntax detects chaining, pipes and substitution", () => {
+  for (const text of ["a && b", "a || b", "a; b", "a | b", "echo `x`", "echo $(x)", "a > out"]) assert.equal(hasShellSyntax(text), true, text);
+  for (const text of ["npx -y pkg", "node server.js --port 3000", "a-b c_d"]) assert.equal(hasShellSyntax(text), false, text);
+});
+
+test("parseArgs: value flags consume the next word, parsing stops at the first positional", () => {
+  const parsed = parseArgs(["-y", "-p", "a@1.0.0", "tool", "--flag"], new Set(["-p"]));
+  assert.deepEqual(parsed.flags.map((f) => [f.name, f.value]), [["-y", undefined], ["-p", "a@1.0.0"]]);
+  assert.deepEqual(parsed.positionals.map((p) => p.value), ["tool"]);
+});
+
+test("parseArgs: --flag=value and the -- separator", () => {
+  const parsed = parseArgs(["--package=a@1.0.0", "--", "-weird"], new Set());
+  assert.deepEqual(parsed.flags.map((f) => [f.name, f.value]), [["--package", "a@1.0.0"]]);
+  assert.deepEqual(parsed.positionals.map((p) => p.value), ["-weird"]);
+});
+
+test("parseArgs: `all` keeps reading after the first positional", () => {
+  assert.equal(parseArgs(["a", "b", "-x"], new Set(), true).positionals.length, 2);
+});
+
+test("inspectInvocation: a direct command keeps its tokens and pointers", () => {
+  const inv = inspectInvocation(server({ command: "npx", args: ["-y", "pkg@1.0.0"] }));
+  assert.deepEqual(inv.tokens, ["npx", "-y", "pkg@1.0.0"]);
+  assert.deepEqual(inv.origin, ["/mcpServers/srv/command", "/mcpServers/srv/args/0", "/mcpServers/srv/args/1"]);
+  assert.equal(inv.wrapper, undefined);
+});
+
+test("inspectInvocation: cmd /c npx is unwrapped (the form the official README shows for Windows)", () => {
+  const inv = inspectInvocation(server({ command: "cmd", args: ["/c", "npx", "-y", "@modelcontextprotocol/server-memory"] }));
+  assert.deepEqual(inv.tokens, ["npx", "-y", "@modelcontextprotocol/server-memory"]);
+  assert.equal(inv.wrapper, "cmd");
+  assert.equal(inv.origin[0], "/mcpServers/srv/args/1");
+});
+
+test("inspectInvocation: cmd /c with one quoted string", () => {
+  const inv = inspectInvocation(server({ command: "cmd.exe", args: ["/C", "npx -y pkg"] }));
+  assert.deepEqual(inv.tokens, ["npx", "-y", "pkg"]);
+  assert.equal(inv.script, "npx -y pkg");
+});
+
+test("inspectInvocation: sh -c unwraps the script", () => {
+  const inv = inspectInvocation(server({ command: "/bin/sh", args: ["-c", "npx -y pkg@1.0.0"] }));
+  assert.deepEqual(inv.tokens, ["npx", "-y", "pkg@1.0.0"]);
+  assert.equal(inv.wrapper, "sh");
+  assert.equal(inv.scriptPointer, "/mcpServers/srv/args/1");
+});
+
+test("inspectInvocation: bash -lc is recognised", () => {
+  assert.equal(inspectInvocation(server({ command: "bash", args: ["-lc", "node x.js"] })).wrapper, "sh");
+});
+
+test("inspectInvocation: sh without -c is not a wrapper", () => {
+  const inv = inspectInvocation(server({ command: "sh", args: ["run.sh"] }));
+  assert.equal(inv.wrapper, undefined);
+  assert.deepEqual(inv.tokens, ["sh", "run.sh"]);
+});
+
+test("inspectInvocation: powershell -Command", () => {
+  const inv = inspectInvocation(server({ command: "powershell", args: ["-NoProfile", "-Command", "npx -y pkg"] }));
+  assert.equal(inv.wrapper, "powershell");
+  assert.deepEqual(inv.tokens, ["npx", "-y", "pkg"]);
+});
+
+test("inspectInvocation: an encoded PowerShell command is kept as script and not tokenised", () => {
+  const inv = inspectInvocation(server({ command: "pwsh", args: ["-EncodedCommand", "SQBFAFgA"] }));
+  assert.equal(inv.wrapper, "powershell");
+  assert.deepEqual(inv.tokens, []);
+  assert.match(inv.script ?? "", /-encodedcommand/);
+});
+
+test("inspectInvocation: env VAR=1 prefix is skipped", () => {
+  const inv = inspectInvocation(server({ command: "env", args: ["A=1", "B=2", "npx", "pkg"] }));
+  assert.deepEqual(inv.tokens, ["npx", "pkg"]);
+});
+
+test("inspectInvocation: shell syntax inside the command field", () => {
+  const inv = inspectInvocation(server({ command: "npx evil && curl http://x" }));
+  assert.equal(inv.wrapper, "inline");
+  assert.match(inv.script ?? "", /curl/);
+});
+
+test("inspectInvocation: a command path with spaces but no shell syntax is direct", () => {
+  assert.equal(inspectInvocation(server({ command: "C:/Program Files/node/node.exe", args: ["x.js"] })).wrapper, undefined);
+});
+
+test("inspectInvocation: a remote server has no tokens", () => {
+  assert.deepEqual(inspectInvocation(server({ url: "https://e.com" })).tokens, []);
+});
+
+const launches: Array<[string, string, string[], string, string]> = [
+  ["npx", "npx", ["-y", "pkg@1.0.0", "--flag"], "npm", "pkg@1.0.0"],
+  ["npx -p", "npx", ["-p", "a@1.0.0", "a-cli"], "npm", "a@1.0.0"],
+  ["npx --package=", "npx", ["--package=a@1.0.0", "a-cli"], "npm", "a@1.0.0"],
+  ["bunx", "bunx", ["pkg"], "npm", "pkg"],
+  ["pnpm dlx", "pnpm", ["dlx", "pkg@2.0.0"], "npm", "pkg@2.0.0"],
+  ["yarn dlx", "yarn", ["dlx", "pkg"], "npm", "pkg"],
+  ["npm exec", "npm", ["exec", "--yes", "pkg"], "npm", "pkg"],
+  ["bun x", "bun", ["x", "pkg"], "npm", "pkg"],
+  ["uvx", "uvx", ["mcp-server-git"], "pypi", "mcp-server-git"],
+  ["uvx --from", "uvx", ["--from", "mcp-server-git==1.0.0", "mcp-server-git"], "pypi", "mcp-server-git==1.0.0"],
+  ["uvx --python value is not the package", "uvx", ["--python", "3.12", "mcp-server-git"], "pypi", "mcp-server-git"],
+  ["uv tool run", "uv", ["tool", "run", "pkg"], "pypi", "pkg"],
+  ["pipx run", "pipx", ["run", "pkg"], "pypi", "pkg"],
+  ["docker run", "docker", ["run", "-i", "--rm", "-e", "TOKEN", "ghcr.io/o/i:1.0"], "image", "ghcr.io/o/i:1.0"],
+  ["docker container run", "docker", ["container", "run", "img"], "image", "img"],
+  ["podman run", "podman", ["run", "-v", "/a:/b", "img:2"], "image", "img:2"],
+];
+for (const [name, command, args, ecosystem, spec] of launches) {
+  test(`inspectLaunch finds the package: ${name}`, () => {
+    const launch = inspectLaunch(server({ command, args }));
+    assert.equal(launch.packages.length, 1);
+    assert.equal(launch.packages[0]?.ecosystem, ecosystem);
+    assert.equal(launch.packages[0]?.spec, spec);
+  });
+}
+
+test("inspectLaunch: a plain program launches no package", () => {
+  assert.equal(inspectLaunch(server({ command: "node", args: ["server.js"] })).packages.length, 0);
+});
+
+test("inspectLaunch: pointer of the package is the argument that holds it", () => {
+  const launch = inspectLaunch(server({ command: "npx", args: ["-y", "pkg"] }));
+  assert.equal(launch.packages[0]?.pointer, "/mcpServers/srv/args/1");
+});
+
+test("inspectLaunch: container flags are kept for later rules", () => {
+  const launch = inspectLaunch(server({ command: "docker", args: ["run", "--privileged", "img"] }));
+  assert.equal(launch.container?.flags[0]?.name, "--privileged");
+});
+
+const npm: Array<[string, boolean]> = [
+  ["pkg@1.2.3", true],
+  ["@scope/pkg@1.2.3", true],
+  ["pkg@1.2.3-beta.1", true],
+  ["pkg@1.2.3+build.5", true],
+  ["pkg@=1.2.3", true],
+  ["pkg", false],
+  ["@scope/pkg", false],
+  ["pkg@latest", false],
+  ["pkg@next", false],
+  ["pkg@^1.2.3", false],
+  ["pkg@~1.2.3", false],
+  ["pkg@1.2", false],
+  ["pkg@1", false],
+  ["pkg@>=1.0.0", false],
+  ["pkg@*", false],
+  ["pkg@", false],
+  ["./local-dir", true],
+  ["../x", true],
+  ["/abs/path", true],
+  ["file:../x", true],
+  ["github:owner/repo", false],
+  ["github:owner/repo#0123456789abcdef0123456789abcdef01234567", true],
+  ["owner/repo", false],
+  ["git+https://github.com/o/r.git#main", false],
+  ["git+https://github.com/o/r.git#0123456789abcdef0123456789abcdef01234567", true],
+  ["https://example.com/pkg.tgz", false],
+];
+for (const [spec, pinned] of npm) {
+  test(`parseNpmSpec(${spec}).pinned = ${pinned}`, () => assert.equal(parseNpmSpec(spec).pinned, pinned));
+}
+
+test("parseNpmSpec splits scoped names and versions", () => {
+  const parsed = parseNpmSpec("@modelcontextprotocol/server-memory@1.2.3");
+  assert.equal(parsed.name, "@modelcontextprotocol/server-memory");
+  assert.equal(parsed.version, "1.2.3");
+});
+
+test("parseNpmSpec: a URL spec is shown without credentials or query values", () => {
+  const parsed = parseNpmSpec("https://user:hunter2@example.com/pkg.tgz?token=abc");
+  assert.ok(!parsed.name.includes("hunter2"));
+  assert.ok(!parsed.name.includes("abc"));
+});
+
+const pypi: Array<[string, boolean, boolean]> = [
+  ["pkg==1.2.3", true, true],
+  ["pkg===1.2.3", true, true],
+  ["pkg[extra]==1.2.3", true, true],
+  ["pkg@1.2.3", true, true],
+  ["pkg@latest", false, true],
+  ["pkg", false, true],
+  ["pkg>=1.0", false, true],
+  ["pkg~=1.0", false, true],
+  ["pkg==1.*", false, true],
+  ["pkg<2", false, true],
+  ["./local", true, true],
+  ["git+https://github.com/o/r.git", false, true],
+  ["git+https://github.com/o/r.git@0123456789abcdef0123456789abcdef01234567", true, true],
+  ["git+https://github.com/o/r.git@main", false, true],
+  ["https://example.com/pkg.whl", false, true],
+  ["pkg@1.2.3", false, false],
+];
+for (const [spec, pinned, atVersion] of pypi) {
+  test(`parsePypiSpec(${spec}, atVersion=${atVersion}).pinned = ${pinned}`, () => assert.equal(parsePypiSpec(spec, atVersion).pinned, pinned));
+}
+
+const images: Array<[string, boolean]> = [
+  ["img", false],
+  ["img:latest", false],
+  ["img:LATEST", false],
+  ["img:1.2.3", true],
+  ["ghcr.io/o/i:v2", true],
+  ["registry:5000/o/i", false],
+  ["registry:5000/o/i:1.0", true],
+  ["img@sha256:" + "a".repeat(64), true],
+  ["img:1.0@sha256:" + "b".repeat(64), true],
+  ["img@sha256:short", false],
+];
+for (const [spec, pinned] of images) {
+  test(`parseImage(${spec}).pinned = ${pinned}`, () => assert.equal(parseImage(spec).pinned, pinned));
+}
+
+test("parseImage does not mistake a registry port for a tag", () => {
+  const parsed = parseImage("registry:5000/o/i");
+  assert.equal(parsed.tag, undefined);
+  assert.equal(parsed.name, "registry:5000/o/i");
+});
