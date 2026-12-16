@@ -1,0 +1,22 @@
+{
+  // VS Code layout: "servers" plus "inputs" that prompt for secrets.
+  "inputs": [
+    { "type": "promptString", "id": "docs-key", "description": "Docs API key", "password": true }
+  ],
+  "servers": {
+    "docs": {
+      "type": "http",
+      "url": "https://mcp.example.com/docs",
+      "headers": { "X-Api-Key": "${input:docs-key}" }
+    },
+    "internal": {
+      "type": "http",
+      "url": "http://tools.internal.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${env:INTERNAL_TOKEN}" }
+    },
+    "local-tools": {
+      "type": "http",
+      "url": "http://localhost:3001/mcp"
+    }
+  }
+}

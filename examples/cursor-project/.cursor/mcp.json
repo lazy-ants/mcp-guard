@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "search": {
+      "url": "https://search.example.com/mcp?access_token=example-literal-value-do-not-use"
+    },
+    "browser": {
+      "command": "uvx",
+      "args": ["mcp-server-fetsh"]
+    },
+    "git": {
+      "command": "uvx",
+      "args": ["mcp-server-git==2025.7.1", "--repository", "."]
+    }
+  }
+}

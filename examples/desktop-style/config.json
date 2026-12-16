@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "memory-windows": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-memory@2025.8.4"]
+    },
+    "sandboxed": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "--network", "host", "--privileged", "-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", "~/.ssh:/root/.ssh", "ghcr.io/example/tool:latest"]
+    },
+    "ok-container": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "--cap-drop", "ALL", "-v", "/Users/example/project:/work:ro", "ghcr.io/example/tool@sha256:0000000000000000000000000000000000000000000000000000000000000000"]
+    }
+  }
+}
