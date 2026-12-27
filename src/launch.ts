@@ -175,6 +175,31 @@ function shellWords(rest: string[], origin: string[]): Words {
   return { tokens, origin: tokens.map(() => origin[0] as string) };
 }
 
+/** PowerShell parameters that take the next word as their value and do not start a command. */
+const POWERSHELL_VALUE_PARAMETER = /^(ep|ex[a-z]*|v|ve[a-z]*|w|wi[a-z]*|wo[a-z]*|wd|if|inp[a-z]*|of?|ou[a-z]*|config[a-z]*|cus[a-z]*|ps[a-z]*|settings[a-z]*)$/;
+
+/**
+ * Finds where the command text of a PowerShell command line starts. Parameter names may be shortened to
+ * any prefix (`-enco`, `-comm`), and may start with a slash or a typographic dash. Windows PowerShell also
+ * takes a first word without a parameter as a command; `pwsh` takes it as a file.
+ */
+function findPowerShellCommand(args: string[], bareIsCommand: boolean): { at: number; encoded: boolean } | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i] as string;
+    const name = /^(?:--?|[/\u2013\u2014\u2015])([a-z]+)$/i.exec(word)?.[1]?.toLowerCase();
+    if (name === undefined) {
+      return bareIsCommand && !/\.ps1$/i.test(word) ? { at: i, encoded: false } : undefined;
+    }
+    if ("file".startsWith(name)) return undefined;
+    const encoded = name === "ec" || "encodedcommand".startsWith(name);
+    if (encoded || name === "cwa" || "commandwithargs".startsWith(name)) {
+      return i + 1 < args.length ? { at: i + 1, encoded } : undefined;
+    }
+    if (POWERSHELL_VALUE_PARAMETER.test(name)) i++;
+  }
+  return undefined;
+}
+
 /** Recognises `cmd /c …`, `sh -c …` and `powershell -Command …` at the start of a command line. */
 function readShell(words: Words): Shell | undefined {
   const wrapperName = words.tokens[0];
@@ -196,17 +221,16 @@ function readShell(words: Words): Shell | undefined {
     return { wrapper: "sh", script, scriptPointer: origin[at + 1] as string, wrapperName, inner: shellWords([script], [origin[at + 1] as string]) };
   }
   if (name === "powershell" || name === "pwsh") {
-    const at = args.findIndex((a) => /^-(c|command|encodedcommand|enc|e|ec)$/i.test(a));
-    const rest = args.slice(at + 1);
-    if (at < 0 || rest.length === 0) return undefined;
-    const flag = (args[at] as string).toLowerCase();
-    const encoded = flag === "-encodedcommand" || flag === "-enc" || flag === "-ec" || flag === "-e";
+    const found = findPowerShellCommand(args, name === "powershell");
+    if (found === undefined) return undefined;
+    const { at, encoded } = found;
+    const rest = args.slice(at);
     return {
       wrapper: "powershell",
       script: encoded ? `-encodedcommand ${rest.join(" ")}` : rest.join(" "),
-      scriptPointer: origin[at + 1] as string,
+      scriptPointer: origin[at] as string,
       wrapperName,
-      inner: encoded ? { tokens: [], origin: [] } : shellWords(rest, origin.slice(at + 1)),
+      inner: encoded ? { tokens: [], origin: [] } : shellWords(rest, origin.slice(at)),
     };
   }
   return undefined;

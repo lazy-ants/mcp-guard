@@ -309,3 +309,36 @@ test("inspectInvocation: hostile env arguments are read in bounded time", () => 
   }
   assert.ok(Date.now() - start < 5000, `took ${Date.now() - start} ms`);
 });
+
+const psCommands: Array<[string, string[], number]> = [
+  ["-Command", ["-Command", "npx pkg"], 1],
+  ["-comm", ["-NoProfile", "-comm", "npx pkg"], 2],
+  ["/c", ["/c", "npx pkg"], 1],
+  ["an en dash", ["\u2013c", "npx pkg"], 1],
+  ["several words", ["-c", "npx", "pkg"], 1],
+  ["a parameter with a value before it", ["-ExecutionPolicy", "Bypass", "-c", "npx pkg"], 3],
+  ["no parameter at all", ["-NoLogo", "npx pkg"], 1],
+];
+for (const [name, args, at] of psCommands) {
+  test(`inspectInvocation reads a PowerShell command given with ${name}`, () => {
+    const inv = inspectInvocation(server({ command: "powershell.exe", args }));
+    assert.equal(inv.wrapper, "powershell");
+    assert.deepEqual(inv.tokens, ["npx", "pkg"]);
+    assert.equal(inv.scriptPointer, `/mcpServers/srv/args/${at}`);
+  });
+}
+
+for (const flag of ["-e", "-ec", "-en", "-enc", "-enco", "-EncodedCommand", "/enc", "\u2014enc"]) {
+  test(`inspectInvocation recognises the encoded command flag ${flag}`, () => {
+    const inv = inspectInvocation(server({ command: "pwsh", args: ["-NoProfile", flag, "ZQBjAGgAbwA="] }));
+    assert.match(inv.script ?? "", /^-encodedcommand /);
+    assert.deepEqual(inv.tokens, []);
+  });
+}
+
+test("inspectInvocation: a PowerShell script file is not a command, and its own arguments are left alone", () => {
+  for (const args of [["-File", "server.ps1", "-c", "x"], ["-ExecutionPolicy", "Bypass", "-File", "server.ps1"], ["server.ps1", "-enc", "x"], ["-NoProfile"], ["-Command"]]) {
+    assert.equal(inspectInvocation(server({ command: "powershell", args })).wrapper, undefined, args.join(" "));
+  }
+  assert.equal(inspectInvocation(server({ command: "pwsh", args: ["server", "-c", "x"] })).wrapper, undefined);
+});

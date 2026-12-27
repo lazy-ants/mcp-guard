@@ -8,6 +8,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - A shell started through `env` (`env bash -c "curl … | sh"`), or through another shell, passed `scan` without a finding. `env` and shells are now unwrapped in any order and nesting.
 - `env -u NAME`, `-C dir`, `-S "command line"` and their long forms hid the program from every rule.
+- PowerShell parameters shortened to another prefix (`-enco`, `-comm`), written with a slash, or left out were not recognised, so an encoded or piped download passed. Arguments after `-File` are no longer mistaken for PowerShell's own.
 
 ## [0.1.0] - 2026-12-16
 
