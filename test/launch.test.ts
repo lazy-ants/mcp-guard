@@ -246,3 +246,66 @@ test("parseImage does not mistake a registry port for a tag", () => {
   assert.equal(parsed.tag, undefined);
   assert.equal(parsed.name, "registry:5000/o/i");
 });
+
+const envForms: Array<[string, string[]]> = [
+  ["assignments", ["A=1", "B=2", "npx", "pkg"]],
+  ["-i", ["-i", "npx", "pkg"]],
+  ["-u NAME", ["-u", "FOO", "npx", "pkg"]],
+  ["-uNAME", ["-uFOO", "npx", "pkg"]],
+  ["-iu NAME", ["-iu", "FOO", "A=1", "npx", "pkg"]],
+  ["-C dir", ["-C", "/srv/app", "npx", "pkg"]],
+  ["--unset NAME", ["--unset", "FOO", "npx", "pkg"]],
+  ["--chdir=dir", ["--chdir=/srv/app", "npx", "pkg"]],
+  ["--", ["--", "npx", "pkg"]],
+  ["-S", ["-S", "npx pkg"]],
+  ["-S with options and assignments inside", ["-S", "-i A=1 npx", "pkg"]],
+  ["-S attached", ["-Snpx pkg"]],
+  ["-vS", ["-vS", "npx pkg"]],
+  ["--split-string=", ["--split-string=npx pkg"]],
+];
+for (const [name, args] of envForms) {
+  test(`inspectInvocation sees through env ${name}`, () => {
+    const inv = inspectInvocation(server({ command: "/usr/bin/env", args }));
+    assert.deepEqual(inv.tokens, ["npx", "pkg"]);
+    assert.equal(inv.origin.length, 2);
+    assert.equal(inv.origin[1], `/mcpServers/srv/args/${args.length - 1}`);
+    assert.equal(inv.wrapper, undefined);
+  });
+}
+
+test("inspectInvocation: options after the program belong to the program, not to env", () => {
+  assert.deepEqual(inspectInvocation(server({ command: "env", args: ["A=1", "npx", "-u", "pkg", "B=2"] })).tokens, ["npx", "-u", "pkg", "B=2"]);
+});
+
+test("inspectInvocation: a shell started through env is still a shell", () => {
+  const inv = inspectInvocation(server({ command: "env", args: ["A=1", "bash", "-c", "npx pkg"] }));
+  assert.equal(inv.wrapper, "sh");
+  assert.equal(inv.wrapperName, "bash");
+  assert.equal(inv.script, "npx pkg");
+  assert.equal(inv.scriptPointer, "/mcpServers/srv/args/3");
+  assert.deepEqual(inv.tokens, ["npx", "pkg"]);
+});
+
+test("inspectInvocation: nested shells report the outer text and find the inner program", () => {
+  const inv = inspectInvocation(server({ command: "sh", args: ["-c", "env A=1 bash -c 'npx pkg'"] }));
+  assert.equal(inv.wrapperName, "sh");
+  assert.equal(inv.scriptPointer, "/mcpServers/srv/args/1");
+  assert.deepEqual(inv.tokens, ["npx", "pkg"]);
+  assert.deepEqual(inv.origin, ["/mcpServers/srv/args/1", "/mcpServers/srv/args/1"]);
+});
+
+test("inspectInvocation: a shell started by a bare cmd /c is the one reported", () => {
+  const inv = inspectInvocation(server({ command: "cmd", args: ["/c", "bash", "-c", "npx pkg"] }));
+  assert.equal(inv.wrapper, "sh");
+  assert.equal(inv.scriptPointer, "/mcpServers/srv/args/3");
+  // With chaining in the cmd text the outer shell stays, so nothing after the inner shell is lost.
+  assert.equal(inspectInvocation(server({ command: "cmd", args: ["/c", "bash -c x && del y"] })).wrapper, "cmd");
+});
+
+test("inspectInvocation: hostile env arguments are read in bounded time", () => {
+  const start = Date.now();
+  for (const args of [Array<string>(200_000).fill("A=1"), Array<string>(200_000).fill("-S"), ["-S", "-S ".repeat(100_000)], ["-S".repeat(100_000)]]) {
+    assert.deepEqual(inspectInvocation(server({ command: "env", args })).tokens, []);
+  }
+  assert.ok(Date.now() - start < 5000, `took ${Date.now() - start} ms`);
+});

@@ -99,70 +99,149 @@ export function hasShellSyntax(text: string): boolean {
   return SHELL_OPERATORS.test(text);
 }
 
-function skipEnvPrefix(tokens: string[], origin: string[]): { tokens: string[]; origin: string[] } {
-  let start = 0;
-  if (tokens[0] !== undefined && baseName(tokens[0]) === "env") {
-    start = 1;
-    while (start < tokens.length) {
-      const word = tokens[start] as string;
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || word === "-i" || word === "-u" || word.startsWith("--")) start++;
-      else break;
+interface Words {
+  tokens: string[];
+  origin: string[];
+}
+
+/** Shells inside shells, and `env -S` inside `env -S`, are followed this deep; nobody writes a deeper config by hand. */
+const MAX_NESTING = 8;
+
+const ENV_LONG_VALUE_OPTIONS = new Set(["--unset", "--chdir", "--argv0"]);
+
+/**
+ * Drops a leading `env`, its options and its assignments, and expands `env -S "a command line"`.
+ * The short options u, C, P, a and S take a value, attached (`-uNAME`) or as the next word.
+ */
+function skipEnvPrefix(words: Words): Words {
+  if (words.tokens[0] === undefined || baseName(words.tokens[0]) !== "env") return words;
+  let { tokens, origin } = words;
+  let at = 1; // reading moves an index, so a very long list of assignments stays cheap
+  let splits = 0;
+  // `-S` puts the words of its value in the place of the option, and `env` goes on reading from there.
+  const split = (text: string, consumed: number) => {
+    if (++splits > MAX_NESTING) {
+      at = tokens.length; // give up: copying the list for every one of thousands of `-S` would take minutes
+      return;
+    }
+    const from = origin[at + consumed - 1] as string;
+    const inner = shellSplit(text);
+    tokens = [...inner, ...tokens.slice(at + consumed)];
+    origin = [...inner.map(() => from), ...origin.slice(at + consumed)];
+    at = 0;
+  };
+  let optionsEnded = false;
+  while (at < tokens.length) {
+    const word = tokens[at] as string;
+    const next = tokens[at + 1];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
+      optionsEnded = true;
+      at += 1;
+    } else if (optionsEnded || !word.startsWith("-")) {
+      break;
+    } else if (word === "--") {
+      optionsEnded = true;
+      at += 1;
+    } else if (word.startsWith("--")) {
+      if (word.startsWith("--split-string=")) split(word.slice(word.indexOf("=") + 1), 1);
+      else if (word === "--split-string" && next !== undefined) split(next, 2);
+      else at += ENV_LONG_VALUE_OPTIONS.has(word) ? 2 : 1;
+    } else {
+      const letters = /^-([^SuCPa]*)([SuCPa]?)(.*)$/s.exec(word);
+      const option = letters?.[2] ?? "";
+      const attached = letters?.[3] ?? "";
+      if (option === "S" && attached !== "") split(attached, 1);
+      else if (option === "S" && next !== undefined) split(next, 2);
+      else at += option !== "" && attached === "" ? 2 : 1;
     }
   }
-  return { tokens: tokens.slice(start), origin: origin.slice(start) };
+  return { tokens: tokens.slice(at), origin: origin.slice(at) };
+}
+
+interface Shell {
+  wrapper: WrapperKind;
+  /** The shell text. */
+  script: string;
+  scriptPointer: string;
+  wrapperName: string;
+  /** The command line inside the shell. Empty when it cannot be read, as with an encoded command. */
+  inner: Words;
+}
+
+/** The words after a shell's "run this" option: one word is a command line, several are already split. */
+function shellWords(rest: string[], origin: string[]): Words {
+  if (rest.length !== 1) return { tokens: rest, origin };
+  const tokens = shellSplit(rest[0] as string);
+  return { tokens, origin: tokens.map(() => origin[0] as string) };
+}
+
+/** Recognises `cmd /c …`, `sh -c …` and `powershell -Command …` at the start of a command line. */
+function readShell(words: Words): Shell | undefined {
+  const wrapperName = words.tokens[0];
+  if (wrapperName === undefined) return undefined;
+  const name = baseName(wrapperName);
+  const args = words.tokens.slice(1);
+  const origin = words.origin.slice(1);
+
+  if (name === "cmd") {
+    const at = args.findIndex((a) => /^\/[cks]$/i.test(a));
+    const rest = args.slice(at + 1);
+    if (at < 0 || rest.length === 0) return undefined;
+    return { wrapper: "cmd", script: rest.join(" "), scriptPointer: origin[at + 1] as string, wrapperName, inner: shellWords(rest, origin.slice(at + 1)) };
+  }
+  if (POSIX_SHELLS.has(name)) {
+    const at = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
+    const script = args[at + 1];
+    if (at < 0 || script === undefined) return undefined;
+    return { wrapper: "sh", script, scriptPointer: origin[at + 1] as string, wrapperName, inner: shellWords([script], [origin[at + 1] as string]) };
+  }
+  if (name === "powershell" || name === "pwsh") {
+    const at = args.findIndex((a) => /^-(c|command|encodedcommand|enc|e|ec)$/i.test(a));
+    const rest = args.slice(at + 1);
+    if (at < 0 || rest.length === 0) return undefined;
+    const flag = (args[at] as string).toLowerCase();
+    const encoded = flag === "-encodedcommand" || flag === "-enc" || flag === "-ec" || flag === "-e";
+    return {
+      wrapper: "powershell",
+      script: encoded ? `-encodedcommand ${rest.join(" ")}` : rest.join(" "),
+      scriptPointer: origin[at + 1] as string,
+      wrapperName,
+      inner: encoded ? { tokens: [], origin: [] } : shellWords(rest, origin.slice(at + 1)),
+    };
+  }
+  return undefined;
 }
 
 /**
- * Works out what a server entry really runs: unwraps `cmd /c`, `sh -c`,
- * `powershell -Command` and `env VAR=1`, and notices shell syntax that sits
- * directly in the `command` field.
+ * Works out what a server entry really runs: unwraps `env VAR=1`, `cmd /c`, `sh -c`
+ * and `powershell -Command`, in any order and nested, and notices shell syntax that
+ * sits directly in the `command` field.
  */
 export function inspectInvocation(server: ServerEntry): Invocation {
-  const empty: Invocation = { tokens: [], origin: [], wrapper: undefined, script: undefined, scriptPointer: `${server.pointer}/command`, wrapperName: undefined };
-  if (server.command === undefined) return empty;
+  const commandPointer = `${server.pointer}/command`;
+  const none = { wrapper: undefined, script: undefined, scriptPointer: commandPointer, wrapperName: undefined };
+  if (server.command === undefined) return { tokens: [], origin: [], ...none };
   const command = server.command;
-  const name = baseName(command);
-  const argPointer = (i: number) => `${server.pointer}/args/${i}`;
-  const direct = (): Invocation => {
-    const base = skipEnvPrefix([command, ...server.args], [`${server.pointer}/command`, ...server.args.map((_, i) => argPointer(i))]);
-    return { ...empty, tokens: base.tokens, origin: base.origin };
-  };
 
-  if (name === "cmd") {
-    const at = server.args.findIndex((a) => /^\/[cks]$/i.test(a));
-    if (at < 0) return direct();
-    const rest = server.args.slice(at + 1);
-    const script = rest.join(" ");
-    const tokens = rest.length === 1 ? shellSplit(rest[0] as string) : rest;
-    const origin = rest.length === 1 ? tokens.map(() => argPointer(at + 1)) : rest.map((_, i) => argPointer(at + 1 + i));
-    const inner = skipEnvPrefix(tokens, origin);
-    return { tokens: inner.tokens, origin: inner.origin, wrapper: "cmd", script, scriptPointer: argPointer(at + 1), wrapperName: command };
+  let words = skipEnvPrefix({ tokens: [command, ...server.args], origin: [commandPointer, ...server.args.map((_, i) => `${server.pointer}/args/${i}`)] });
+  // The outermost shell is the one to report, because its text contains the text of the shells inside it.
+  // A bare `cmd /c` is the documented Windows form, so there the shell it starts is the interesting one.
+  let shell: Shell | undefined;
+  for (let depth = 0; depth < MAX_NESTING; depth++) {
+    const next = readShell(words);
+    if (next === undefined) break;
+    if (shell === undefined || (shell.wrapper === "cmd" && !hasShellSyntax(shell.script))) shell = next;
+    words = skipEnvPrefix(next.inner);
   }
-  if (POSIX_SHELLS.has(name)) {
-    const at = server.args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
-    if (at < 0 || server.args[at + 1] === undefined) return direct();
-    const script = server.args[at + 1] as string;
-    const tokens = shellSplit(script);
-    const inner = skipEnvPrefix(tokens, tokens.map(() => argPointer(at + 1)));
-    return { tokens: inner.tokens, origin: inner.origin, wrapper: "sh", script, scriptPointer: argPointer(at + 1), wrapperName: command };
-  }
-  if (name === "powershell" || name === "pwsh") {
-    const at = server.args.findIndex((a) => /^-(c|command|encodedcommand|enc|e|ec)$/i.test(a));
-    if (at < 0) return direct();
-    const rest = server.args.slice(at + 1);
-    const script = rest.join(" ");
-    const tokens = rest.length === 1 ? shellSplit(rest[0] as string) : rest;
-    const origin = tokens.map((_, i) => argPointer(Math.min(at + 1 + (rest.length === 1 ? 0 : i), server.args.length - 1)));
-    const flag = (server.args[at] as string).toLowerCase();
-    const encoded = flag === "-encodedcommand" || flag === "-enc" || flag === "-ec" || flag === "-e";
-    return { tokens: encoded ? [] : tokens, origin: encoded ? [] : origin, wrapper: "powershell", script: encoded ? `${flag} ${script}` : script, scriptPointer: argPointer(at + 1), wrapperName: command };
+  if (shell !== undefined) {
+    return { ...words, wrapper: shell.wrapper, script: shell.script, scriptPointer: shell.scriptPointer, wrapperName: shell.wrapperName };
   }
   // A command field that holds a whole command line.
   if (/\s/.test(command.trim()) && hasShellSyntax(command)) {
-    const script = [command, ...server.args].join(" ");
-    return { ...empty, tokens: shellSplit(command), origin: shellSplit(command).map(() => `${server.pointer}/command`), wrapper: "inline", script, scriptPointer: `${server.pointer}/command`, wrapperName: command };
+    const tokens = shellSplit(command);
+    return { tokens, origin: tokens.map(() => commandPointer), wrapper: "inline", script: [command, ...server.args].join(" "), scriptPointer: commandPointer, wrapperName: command };
   }
-  return direct();
+  return { ...words, ...none };
 }
 
 export type Ecosystem = "npm" | "pypi" | "image";

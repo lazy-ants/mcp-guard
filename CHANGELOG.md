@@ -2,6 +2,13 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- A shell started through `env` (`env bash -c "curl … | sh"`), or through another shell, passed `scan` without a finding. `env` and shells are now unwrapped in any order and nesting.
+- `env -u NAME`, `-C dir`, `-S "command line"` and their long forms hid the program from every rule.
+
 ## [0.1.0] - 2026-12-16
 
 First release.
