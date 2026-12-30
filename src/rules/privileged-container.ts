@@ -31,6 +31,7 @@ export const privilegedContainer: Rule = {
       const name = f.name;
       const value = (f.value ?? "").toLowerCase();
       if (name === "--privileged" && value !== "false") hits.push({ severity: "error", message: "--privileged gives the container nearly all the privileges of the host", flagIndex: f.index });
+      else if (name === "--use-api-socket" && value !== "false") hits.push({ severity: "error", message: "--use-api-socket hands the container the runtime socket and the registry logins", flagIndex: f.index });
       else if ((name === "--network" || name === "--net") && value === "host") hits.push({ severity: "warn", message: "--network host shares the host's network, including services bound to localhost", flagIndex: f.index });
       else if (name === "--pid" && value === "host") hits.push({ severity: "error", message: "--pid host lets the container see and signal every process on the host", flagIndex: f.index });
       else if (name === "--ipc" && value === "host") hits.push({ severity: "warn", message: "--ipc host shares the host's shared memory", flagIndex: f.index });

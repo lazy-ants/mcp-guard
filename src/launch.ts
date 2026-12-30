@@ -283,14 +283,82 @@ const NPX_VALUE_FLAGS = new Set(["-p", "--package", "-c", "--call", "--registry"
 const UVX_VALUE_FLAGS = new Set(["--from", "--with", "--with-requirements", "--with-editable", "--python", "-p", "--index", "--index-url", "-i", "--extra-index-url", "--default-index", "--directory", "--config-file", "--env-file", "-c", "--constraints", "--overrides", "--reinstall-package", "-w", "--refresh-package", "--cache-dir", "--project", "--python-platform", "--exclude-newer", "--resolution", "--prerelease", "--index-strategy", "--keyring-provider", "--link-mode", "--build-constraints", "--compile-bytecode", "--allow-insecure-host", "--fork-strategy", "--no-binary-package", "--no-build-package", "--upgrade-package", "-P", "--torch-backend"]);
 const PIPX_VALUE_FLAGS = new Set(["--spec", "--python", "--index-url", "--pip-args", "--path", "--suffix"]);
 
-export const DOCKER_VALUE_FLAGS = new Set([
-  "-e", "--env", "-v", "--volume", "--mount", "-p", "--publish", "--name", "-w", "--workdir", "-u", "--user", "--network", "--net", "--pid", "--ipc", "--uts", "--cap-add", "--cap-drop", "--security-opt", "--device", "--entrypoint", "-l", "--label", "--env-file", "--add-host", "-m", "--memory", "--cpus", "--restart", "--platform", "--pull", "--userns", "-h", "--hostname", "--tmpfs", "--log-driver", "--ulimit", "--group-add", "--dns", "--shm-size", "--cidfile", "--gpus", "--runtime", "--stop-signal", "--read-only-tmpfs", "--cgroupns", "--label-file", "--expose", "--ip", "--mac-address", "--cpuset-cpus", "--memory-swap", "--pids-limit", "--sysctl", "--annotation", "--volumes-from", "--health-cmd",
+/** Options of `docker run` (and of podman and nerdctl) that take a value. A missing one would make its value look like the image. */
+const CONTAINER_VALUE_FLAGS = new Set([
+  "--add-host", "--annotation", "-a", "--attach", "--blkio-weight", "--blkio-weight-device", "--cap-add", "--cap-drop", "--cgroup-parent", "--cgroupns", "--cidfile", "--cpu-period", "--cpu-quota", "--cpu-rt-period", "--cpu-rt-runtime", "-c", "--cpu-shares", "--cpus", "--cpuset-cpus", "--cpuset-mems", "--detach-keys", "--device", "--device-cgroup-rule", "--device-read-bps", "--device-read-iops", "--device-write-bps", "--device-write-iops", "--dns", "--dns-option", "--dns-search", "--domainname", "--entrypoint", "-e", "--env", "--env-file", "--expose", "--gpus", "--group-add", "--health-cmd", "--health-interval", "--health-retries", "--health-start-interval", "--health-start-period", "--health-timeout", "-h", "--hostname", "--ip", "--ip6", "--ipc", "--isolation", "-l", "--label", "--label-file", "--link", "--link-local-ip", "--log-driver", "--log-opt", "--mac-address", "-m", "--memory", "--memory-reservation", "--memory-swap", "--memory-swappiness", "--mount", "--name", "--net", "--network", "--network-alias", "--oom-score-adj", "--pid", "--pids-limit", "--platform", "-p", "--publish", "--pull", "--restart", "--runtime", "--security-opt", "--shm-size", "--stop-signal", "--stop-timeout", "--storage-opt", "--sysctl", "--tmpfs", "--ulimit", "--umask", "-u", "--user", "--userns", "--uts", "-v", "--volume", "--volume-driver", "--volumes-from", "-w", "--workdir",
 ]);
+
+/** Options before the `run` word that take a value. */
+const CONTAINER_GLOBAL_VALUE_FLAGS = new Set([
+  "-c", "--context", "--config", "-H", "--host", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey", // docker
+  "--connection", "--url", "--identity", "--root", "--runroot", "--storage-driver", "--storage-opt", "--cgroup-manager", "--tmpdir", // podman
+  "-n", "--namespace", "-a", "--address", "--snapshotter", "--data-root", // nerdctl
+]);
+
+export interface ContainerFlag {
+  name: string;
+  value: string | undefined;
+  /** Index of the word that holds the option. */
+  index: number;
+  /** Index of the word that holds the value: the same word for `--name=value` and `-vSRC:DST`. */
+  valueIndex: number;
+}
+
+/**
+ * Reads the options of a container run up to the image. Short options may be joined, and the last of them
+ * may take a value: `-itv /:/host` and `-v/:/host` are both a volume.
+ */
+function readContainerFlags(tokens: string[], start: number): { flags: ContainerFlag[]; imageIndex: number } {
+  const flags: ContainerFlag[] = [];
+  let i = start;
+  while (i < tokens.length) {
+    const token = tokens[i] as string;
+    if (token === "--") {
+      i++;
+      break;
+    }
+    if (!token.startsWith("-") || token === "-") break;
+    let name = token;
+    let value: string | undefined;
+    if (token.startsWith("--")) {
+      const eq = token.indexOf("=");
+      if (eq > 0) {
+        name = token.slice(0, eq);
+        value = token.slice(eq + 1);
+      }
+    } else {
+      let at = 1;
+      while (at < token.length - 1 && token[at + 1] !== "=" && !CONTAINER_VALUE_FLAGS.has(`-${token[at]}`)) {
+        flags.push({ name: `-${token[at]}`, value: undefined, index: i, valueIndex: i });
+        at++;
+      }
+      name = `-${token[at]}`;
+      if (at < token.length - 1) value = token.slice(at + 1).replace(/^=/, "");
+    }
+    const flag: ContainerFlag = { name, value, index: i, valueIndex: i };
+    if (value === undefined && CONTAINER_VALUE_FLAGS.has(name) && i + 1 < tokens.length) {
+      i++;
+      flag.value = tokens[i];
+      flag.valueIndex = i;
+    }
+    flags.push(flag);
+    i++;
+  }
+  return { flags, imageIndex: i < tokens.length ? i : -1 };
+}
+
+/** Index of the `run` word, or -1 when the command line does not start a container. */
+function findContainerRun(tokens: string[]): number {
+  let i = 1;
+  while (i < tokens.length && (tokens[i] as string).startsWith("-")) i += CONTAINER_GLOBAL_VALUE_FLAGS.has(tokens[i] as string) ? 2 : 1;
+  if (tokens[i]?.toLowerCase() === "container") i++;
+  return tokens[i]?.toLowerCase() === "run" ? i : -1;
+}
 
 export interface Launch extends Invocation {
   packages: PackageRef[];
   /** For container runs: the parsed flags before the image name. */
-  container: { runner: string; flags: ParsedArgs["flags"]; imageIndex: number } | undefined;
+  container: { runner: string; flags: ContainerFlag[]; imageIndex: number } | undefined;
 }
 
 function at(tokens: string[], i: number): string | undefined {
@@ -358,28 +426,11 @@ export function inspectLaunch(server: ServerEntry): Launch {
   }
 
   if (runner === "docker" || runner === "podman" || runner === "nerdctl") {
-    let runAt = -1;
-    for (let i = 1; i < tokens.length; i++) {
-      const word = (tokens[i] as string).toLowerCase();
-      if (word === "run") {
-        runAt = i;
-        break;
-      }
-      if (word === "container" && (tokens[i + 1] as string | undefined)?.toLowerCase() === "run") {
-        runAt = i + 1;
-        break;
-      }
-      if (!word.startsWith("-")) break;
-    }
+    const runAt = findContainerRun(tokens);
     if (runAt >= 0) {
-      const parsed = parseArgs(tokens.slice(runAt + 1), DOCKER_VALUE_FLAGS);
-      const image = parsed.positionals[0];
-      launch.container = {
-        runner,
-        flags: parsed.flags.map((f) => ({ ...f, index: f.index + runAt + 1 })),
-        imageIndex: image === undefined ? -1 : image.index + runAt + 1,
-      };
-      if (image !== undefined) launch.packages.push({ ecosystem: "image", runner, spec: image.value, pointer: pointer(image.index + runAt + 1) });
+      const { flags, imageIndex } = readContainerFlags(tokens, runAt + 1);
+      launch.container = { runner, flags, imageIndex };
+      if (imageIndex >= 0) launch.packages.push({ ecosystem: "image", runner, spec: tokens[imageIndex] as string, pointer: pointer(imageIndex) });
     }
   }
   return launch;

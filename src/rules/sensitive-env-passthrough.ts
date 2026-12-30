@@ -24,14 +24,14 @@ export const sensitiveEnvPassthrough: Rule = {
       report({ severity: "error", message: `\`${program}\` prints the whole environment, secrets included.`, fix: "Remove it; a server entry should start the server, not dump variables.", pointer: `${server.pointer}/command` });
     }
     for (const flag of launch.container?.flags ?? []) {
-      const at = launch.origin[flag.index] ?? server.pointer;
+      const at = launch.origin[flag.valueIndex] ?? server.pointer;
       if (flag.name === "--env-file") {
-        report({ message: "`--env-file` passes every variable of the file into the container; the file is not reviewed with this config.", pointer: launch.origin[flag.value !== undefined && !(launch.tokens[flag.index] ?? "").includes("=") ? flag.index + 1 : flag.index] ?? at });
+        report({ message: "`--env-file` passes every variable of the file into the container; the file is not reviewed with this config.", pointer: at });
       } else if ((flag.name === "-e" || flag.name === "--env") && flag.value !== undefined) {
         const name = flag.value.split("=")[0] ?? "";
         const forwarded = !flag.value.includes("=") || /^\$\{?[A-Za-z_]/.test(flag.value.split("=")[1] ?? "");
         if (forwarded && isSecretName(name)) {
-          report({ severity: "info", message: `The container receives the host variable "${name}". That is expected when the server needs it; make sure it is a credential meant for this server.`, fix: "Use a credential scoped to this server rather than a shared one.", pointer: launch.origin[flag.index + 1] ?? at });
+          report({ severity: "info", message: `The container receives the host variable "${name}". That is expected when the server needs it; make sure it is a credential meant for this server.`, fix: "Use a credential scoped to this server rather than a shared one.", pointer: at });
         }
       }
     }

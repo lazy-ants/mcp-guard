@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { inspectLaunch } from "../src/launch.js";
 import { classifyPath, looksLikePath, normalisePath, parseMount } from "../src/paths.js";
 import { broadFilesystemAccess } from "../src/rules/broad-filesystem-access.js";
 import { privilegedContainer } from "../src/rules/privileged-container.js";
-import { run } from "./helpers.js";
+import { run, server } from "./helpers.js";
 
 const classes: Array<[string, string]> = [
   ["/", "root"],
@@ -184,4 +185,43 @@ test("several dangerous options are all reported with their own pointer", () => 
 
 test("non-container servers are ignored", () => {
   assert.equal(run(privilegedContainer, { command: "node", args: ["s.js", "--privileged"] }).length, 0);
+});
+
+const hiddenMounts: Array<[string, string[], string]> = [
+  ["joined short options", ["run", "-itv", "/:/host", "img:1.0"], "/mcpServers/srv/args/2"],
+  ["a value attached to the option", ["run", "-v/:/host", "img:1.0"], "/mcpServers/srv/args/1"],
+  ["a value attached with =", ["run", "-v=/:/host", "img:1.0"], "/mcpServers/srv/args/1"],
+  ["joined options and an attached value", ["run", "-itv/:/host", "img:1.0"], "/mcpServers/srv/args/1"],
+  ["an option whose value is easy to take for the image", ["run", "--log-opt", "max-size=1m", "-v", "/:/host", "img:1.0"], "/mcpServers/srv/args/4"],
+  ["a global option with a value before run", ["--context", "remote", "run", "-v", "/:/host", "img:1.0"], "/mcpServers/srv/args/4"],
+  ["a global option before container run", ["-H", "tcp://h:1", "container", "run", "-v", "/:/host", "img:1.0"], "/mcpServers/srv/args/5"],
+];
+for (const [name, args, pointer] of hiddenMounts) {
+  test(`a bind mount of the whole disk is found with ${name}`, () => {
+    const reports = run(broadFilesystemAccess, { command: "docker", args });
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0]?.severity, "error");
+    assert.equal(reports[0]?.pointer, pointer);
+    assert.deepEqual(inspectLaunch(server({ command: "docker", args })).packages.map((p) => p.spec), ["img:1.0"]);
+  });
+}
+
+test("every docker run option that takes a value leaves the options after it visible", () => {
+  // From `docker run --help`.
+  const options = "add-host annotation attach blkio-weight blkio-weight-device cap-add cap-drop cgroup-parent cgroupns cidfile cpu-period cpu-quota cpu-rt-period cpu-rt-runtime cpu-shares cpus cpuset-cpus cpuset-mems detach-keys device device-cgroup-rule device-read-bps device-read-iops device-write-bps device-write-iops dns dns-option dns-search domainname entrypoint env env-file expose gpus group-add health-cmd health-interval health-retries health-start-interval health-start-period health-timeout hostname ip ip6 ipc isolation label label-file link link-local-ip log-driver log-opt mac-address memory memory-reservation memory-swap memory-swappiness mount name network network-alias oom-score-adj pid pids-limit platform publish pull restart runtime security-opt shm-size stop-signal stop-timeout storage-opt sysctl tmpfs ulimit umask user userns uts volume volume-driver volumes-from workdir";
+  for (const option of options.split(" ")) {
+    const reports = run(privilegedContainer, { command: "docker", args: ["run", `--${option}`, "value", "--privileged", "img:1.0"] });
+    assert.ok(reports.some((r) => r.message.startsWith("--privileged")), option);
+  }
+});
+
+test("--use-api-socket is reported like a mounted runtime socket", () => {
+  assert.deepEqual(run(privilegedContainer, { command: "docker", args: ["run", "--use-api-socket", "img:1.0"] }).map((r) => r.severity), ["error"]);
+  assert.deepEqual(run(privilegedContainer, { command: "docker", args: ["run", "--use-api-socket=false", "img:1.0"] }), []);
+});
+
+test("a container command other than run starts nothing", () => {
+  for (const args of [["ps"], ["--context", "run", "ps"], ["exec", "-it", "box", "run"], ["run"], ["--context"]]) {
+    assert.deepEqual(inspectLaunch(server({ command: "docker", args })).packages, [], args.join(" "));
+  }
 });

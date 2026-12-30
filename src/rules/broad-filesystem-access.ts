@@ -55,9 +55,7 @@ export const broadFilesystemAccess: Rule = {
       if (f.name !== "-v" && f.name !== "--volume" && f.name !== "--mount") continue;
       const mount = parseMount(f.name === "-v" ? "--volume" : f.name, f.value);
       if (mount === undefined) continue;
-      const inline = (launch.tokens[f.index] ?? "").includes("=");
-      const at = inline ? f.index : f.index + 1;
-      flag(mount.source, launch.origin[at] ?? server.pointer, classifyPath(mount.source), "A bind mount");
+      flag(mount.source, launch.origin[f.valueIndex] ?? server.pointer, classifyPath(mount.source), "A bind mount");
     }
 
     // A credentials folder is never a legitimate argument, whatever the program is.
