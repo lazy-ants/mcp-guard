@@ -342,3 +342,38 @@ test("inspectInvocation: a PowerShell script file is not a command, and its own 
   }
   assert.equal(inspectInvocation(server({ command: "pwsh", args: ["server", "-c", "x"] })).wrapper, undefined);
 });
+
+const launcherLines: Array<[string, string[], string[]]> = [
+  ["sudo", ["npx", "pkg"], ["sudo"]],
+  ["/usr/bin/sudo", ["-n", "-u", "me", "npx", "pkg"], ["sudo"]],
+  ["sudo", ["-nu", "me", "A=1", "npx", "pkg"], ["sudo"]],
+  ["sudo", ["-ume", "npx", "pkg"], ["sudo"]],
+  ["sudo", ["--user=me", "--", "npx", "pkg"], ["sudo"]],
+  ["doas", ["-u", "me", "npx", "pkg"], ["doas"]],
+  ["timeout", ["-k", "5", "60", "npx", "pkg"], ["timeout"]],
+  ["nohup", ["nice", "-n", "10", "npx", "pkg"], ["nohup", "nice"]],
+  ["env", ["A=1", "sudo", "env", "B=2", "npx", "pkg"], ["sudo"]],
+  ["xvfb-run", ["-a", "npx", "pkg"], ["xvfb-run"]],
+  ["sh", ["-c", "exec npx pkg"], ["exec"]],
+  ["sudo", ["sh", "-c", "npx pkg"], ["sudo"]],
+];
+for (const [command, args, launchers] of launcherLines) {
+  test(`inspectInvocation finds the program behind ${command} ${args.join(" ")}`, () => {
+    const inv = inspectInvocation(server({ command, args }));
+    assert.deepEqual(inv.tokens, ["npx", "pkg"]);
+    assert.deepEqual(inv.launchers, launchers);
+  });
+}
+
+test("inspectInvocation: a launcher without a program is the program", () => {
+  for (const [command, args] of [["sudo", ["-u", "me"]], ["timeout", ["60"]], ["nohup", []]] as Array<[string, string[]]>) {
+    const inv = inspectInvocation(server({ command, args }));
+    assert.deepEqual([inv.tokens, inv.launchers], [[command, ...args], []]);
+  }
+});
+
+test("inspectInvocation: hostile launcher arguments are read in bounded time", () => {
+  const start = Date.now();
+  for (const args of [Array<string>(200_000).fill("sudo"), Array<string>(200_000).fill("-n"), Array<string>(200_000).fill("A=1")]) inspectInvocation(server({ command: "sudo", args }));
+  assert.ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
+});

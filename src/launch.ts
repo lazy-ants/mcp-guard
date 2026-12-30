@@ -79,7 +79,7 @@ export function parseArgs(tokens: string[], valueFlags: ReadonlySet<string>, all
 export type WrapperKind = "cmd" | "sh" | "powershell" | "inline";
 
 export interface Invocation {
-  /** The program and its arguments after unwrapping shells and `env`. */
+  /** The program and its arguments after unwrapping shells, `env` and programs like `sudo`. */
   tokens: string[];
   /** Pointer for each token, so findings point at the exact value. */
   origin: string[];
@@ -90,6 +90,8 @@ export interface Invocation {
   scriptPointer: string;
   /** Name of the wrapping program, for messages. */
   wrapperName: string | undefined;
+  /** Programs such as `sudo` and `timeout` that were in front of the program, outermost first. */
+  launchers: string[];
 }
 
 const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "fish", "busybox"]);
@@ -156,6 +158,71 @@ function skipEnvPrefix(words: Words): Words {
     }
   }
   return { tokens: tokens.slice(at), origin: origin.slice(at) };
+}
+
+/** A program whose arguments are another command line. `valued` lists its options that take the next word. */
+interface Launcher {
+  valued: ReadonlySet<string>;
+  /** Words between the options and the program, such as the duration of `timeout`. */
+  operands?: number;
+  /** `sudo NAME=value program` sets a variable. */
+  assignments?: boolean;
+}
+
+const LAUNCHERS = new Map<string, Launcher>([
+  ["sudo", { valued: new Set(["-C", "-D", "-g", "-h", "-p", "-R", "-r", "-T", "-t", "-U", "-u", "--close-from", "--chdir", "--group", "--host", "--prompt", "--chroot", "--role", "--command-timeout", "--type", "--other-user", "--user"]), assignments: true }],
+  ["doas", { valued: new Set(["-C", "-u"]) }],
+  ["nohup", { valued: new Set() }],
+  ["setsid", { valued: new Set() }],
+  ["nice", { valued: new Set(["-n", "--adjustment"]) }],
+  ["ionice", { valued: new Set(["-c", "-n", "--class", "--classdata"]) }],
+  ["time", { valued: new Set(["-f", "-o", "--format", "--output"]) }],
+  ["timeout", { valued: new Set(["-k", "-s", "--kill-after", "--signal"]), operands: 1 }],
+  ["stdbuf", { valued: new Set(["-i", "-o", "-e", "--input", "--output", "--error"]) }],
+  ["caffeinate", { valued: new Set(["-t", "-w"]) }],
+  ["exec", { valued: new Set(["-a"]) }],
+  ["xvfb-run", { valued: new Set(["-e", "-f", "-n", "-p", "-s", "-w", "--error-file", "--auth-file", "--server-num", "--xauth-protocol", "--server-args", "--wait"]) }],
+]);
+
+/** Programs that run the rest of the line with more rights. */
+export const ELEVATING = new Set(["sudo", "doas", "runas"]);
+
+/**
+ * Drops `env` and other programs that only start the rest of the line, such as `sudo -u me` or `timeout 60`,
+ * and adds the names of those other programs to `launchers`. A launcher without a program after it is left alone.
+ */
+function skipLaunchers(words: Words, launchers: string[]): Words {
+  let current = words;
+  for (let depth = 0; depth < MAX_NESTING; depth++) {
+    const name = current.tokens[0] === undefined ? "" : baseName(current.tokens[0]);
+    if (name === "env") {
+      current = skipEnvPrefix(current);
+      continue;
+    }
+    const launcher = LAUNCHERS.get(name);
+    if (launcher === undefined) break;
+    const { tokens, origin } = current;
+    let at = 1;
+    while (at < tokens.length) {
+      const word = tokens[at] as string;
+      if (word === "--") {
+        at++;
+        break;
+      }
+      if (word.startsWith("-") && word.length > 1) {
+        // The last of joined short options may take the value: `sudo -nu root`.
+        const option = word.startsWith("--") ? word : `-${word.at(-1)}`;
+        const alone = word.startsWith("--") || word.length === 2 || !launcher.valued.has(word.slice(0, 2));
+        at += alone && launcher.valued.has(option) ? 2 : 1;
+      } else if (launcher.assignments === true && /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) at++;
+      else break;
+    }
+    at += launcher.operands ?? 0;
+    if (at >= tokens.length) break;
+    launchers.push(name);
+    current = { tokens: tokens.slice(at), origin: origin.slice(at) };
+  }
+  return current;
 }
 
 interface Shell {
@@ -237,17 +304,18 @@ function readShell(words: Words): Shell | undefined {
 }
 
 /**
- * Works out what a server entry really runs: unwraps `env VAR=1`, `cmd /c`, `sh -c`
+ * Works out what a server entry really runs: unwraps `env VAR=1`, `sudo`, `cmd /c`, `sh -c`
  * and `powershell -Command`, in any order and nested, and notices shell syntax that
  * sits directly in the `command` field.
  */
 export function inspectInvocation(server: ServerEntry): Invocation {
   const commandPointer = `${server.pointer}/command`;
-  const none = { wrapper: undefined, script: undefined, scriptPointer: commandPointer, wrapperName: undefined };
+  const launchers: string[] = [];
+  const none = { launchers, wrapper: undefined, script: undefined, scriptPointer: commandPointer, wrapperName: undefined };
   if (server.command === undefined) return { tokens: [], origin: [], ...none };
   const command = server.command;
 
-  let words = skipEnvPrefix({ tokens: [command, ...server.args], origin: [commandPointer, ...server.args.map((_, i) => `${server.pointer}/args/${i}`)] });
+  let words = skipLaunchers({ tokens: [command, ...server.args], origin: [commandPointer, ...server.args.map((_, i) => `${server.pointer}/args/${i}`)] }, launchers);
   // The outermost shell is the one to report, because its text contains the text of the shells inside it.
   // A bare `cmd /c` is the documented Windows form, so there the shell it starts is the interesting one.
   let shell: Shell | undefined;
@@ -255,15 +323,15 @@ export function inspectInvocation(server: ServerEntry): Invocation {
     const next = readShell(words);
     if (next === undefined) break;
     if (shell === undefined || (shell.wrapper === "cmd" && !hasShellSyntax(shell.script))) shell = next;
-    words = skipEnvPrefix(next.inner);
+    words = skipLaunchers(next.inner, launchers);
   }
   if (shell !== undefined) {
-    return { ...words, wrapper: shell.wrapper, script: shell.script, scriptPointer: shell.scriptPointer, wrapperName: shell.wrapperName };
+    return { ...words, launchers, wrapper: shell.wrapper, script: shell.script, scriptPointer: shell.scriptPointer, wrapperName: shell.wrapperName };
   }
   // A command field that holds a whole command line.
   if (/\s/.test(command.trim()) && hasShellSyntax(command)) {
     const tokens = shellSplit(command);
-    return { tokens, origin: tokens.map(() => commandPointer), wrapper: "inline", script: [command, ...server.args].join(" "), scriptPointer: commandPointer, wrapperName: command };
+    return { tokens, origin: tokens.map(() => commandPointer), launchers, wrapper: "inline", script: [command, ...server.args].join(" "), scriptPointer: commandPointer, wrapperName: command };
   }
   return { ...words, ...none };
 }
