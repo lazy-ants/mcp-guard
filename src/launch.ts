@@ -101,6 +101,8 @@ export function hasShellSyntax(text: string): boolean {
   return SHELL_OPERATORS.test(text);
 }
 
+const KNOWN_RUNNERS = new Set(["cmd", "powershell", "pwsh", "npx", "bunx", "pnpx", "npm", "pnpm", "yarn", "bun", "uvx", "uv", "pipx", "docker", "podman", "nerdctl", "rm", "curl", "wget"]);
+
 interface Words {
   tokens: string[];
   origin: string[];
@@ -304,6 +306,20 @@ function readShell(words: Words): Shell | undefined {
 }
 
 /**
+ * The words of the `command` field. Several clients accept a whole command line there. A first word with a slash
+ * in it may be the start of a path with spaces (`C:\\Program Files\\…`), so then only a known program is split off.
+ */
+function commandWords(command: string): string[] {
+  if (!/\s/.test(command.trim())) return [command];
+  const words = shellSplit(command);
+  const first = words[0];
+  if (first === undefined) return [command];
+  const name = baseName(first);
+  const known = name === "env" || LAUNCHERS.has(name) || POSIX_SHELLS.has(name) || KNOWN_RUNNERS.has(name);
+  return known || !/[\\/]/.test(command.trim().split(/\s/)[0] as string) ? words : [command];
+}
+
+/**
  * Works out what a server entry really runs: unwraps `env VAR=1`, `sudo`, `cmd /c`, `sh -c`
  * and `powershell -Command`, in any order and nested, and notices shell syntax that
  * sits directly in the `command` field.
@@ -314,8 +330,9 @@ export function inspectInvocation(server: ServerEntry): Invocation {
   const none = { launchers, wrapper: undefined, script: undefined, scriptPointer: commandPointer, wrapperName: undefined };
   if (server.command === undefined) return { tokens: [], origin: [], ...none };
   const command = server.command;
+  const first = commandWords(command);
 
-  let words = skipLaunchers({ tokens: [command, ...server.args], origin: [commandPointer, ...server.args.map((_, i) => `${server.pointer}/args/${i}`)] }, launchers);
+  let words = skipLaunchers({ tokens: [...first, ...server.args], origin: [...first.map(() => commandPointer), ...server.args.map((_, i) => `${server.pointer}/args/${i}`)] }, launchers);
   // The outermost shell is the one to report, because its text contains the text of the shells inside it.
   // A bare `cmd /c` is the documented Windows form, so there the shell it starts is the interesting one.
   let shell: Shell | undefined;

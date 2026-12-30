@@ -377,3 +377,26 @@ test("inspectInvocation: hostile launcher arguments are read in bounded time", (
   for (const args of [Array<string>(200_000).fill("sudo"), Array<string>(200_000).fill("-n"), Array<string>(200_000).fill("A=1")]) inspectInvocation(server({ command: "sudo", args }));
   assert.ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
 });
+
+const wholeLines: Array<[string, string[], string[]]> = [
+  ["npx -y pkg", [], ["npx", "-y", "pkg"]],
+  ["npx -y pkg", ["--port", "1"], ["npx", "-y", "pkg", "--port", "1"]],
+  ["/usr/local/bin/npx -y pkg", [], ["/usr/local/bin/npx", "-y", "pkg"]],
+  ["env A=1 docker run img", [], ["docker", "run", "img"]],
+  ["sudo npx pkg", [], ["npx", "pkg"]],
+  ["bash -c 'npx pkg'", [], ["npx", "pkg"]],
+  ["C:\\Program Files\\nodejs\\npx.cmd", ["pkg"], ["C:\\Program Files\\nodejs\\npx.cmd", "pkg"]],
+  ["/Applications/My App/server", ["x"], ["/Applications/My App/server", "x"]],
+];
+for (const [command, args, tokens] of wholeLines) {
+  test(`inspectInvocation reads the command field ${JSON.stringify(command)}`, () => {
+    const inv = inspectInvocation(server({ command, args }));
+    assert.deepEqual(inv.tokens, tokens);
+    assert.equal(inv.origin.length, tokens.length);
+  });
+}
+
+test("inspectLaunch: a package in a whole command line is found and points at the command", () => {
+  assert.deepEqual(inspectLaunch(server({ command: "npx -y pkg" })).packages, [{ ecosystem: "npm", runner: "npx", spec: "pkg", pointer: "/mcpServers/srv/command" }]);
+  assert.equal(inspectLaunch(server({ command: "C:\\Program Files\\nodejs\\npx.cmd", args: ["-y", "pkg"] })).packages[0]?.spec, "pkg");
+});
