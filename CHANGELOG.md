@@ -2,10 +2,16 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-30
+
+A scan can report entries that 0.1.0 let through, so a CI job may start to fail after the upgrade.
 
 ### Fixed
 
+- `docker run`: joined short options (`-itv /:/host`), attached values (`-v/:/host`), options before `run` (`--context x run`) and options missing from the list (`--log-opt`) hid the image or the options after them. `--use-api-socket` is reported.
+- `sudo`, `doas`, `nohup`, `timeout`, `nice`, `exec` and similar programs hid the program they start. `sudo`, `rm -rf` and an upload with `curl` are reported without a shell around them too.
+- A whole command line in the `command` field (`"npx -y some-server"`) was taken for one program name.
+- `bash -c -e "…"`, `bash -Cc "…"` and `npx -c "…"` hid the shell text. A `-c` after a script file is not the shell's option.
 - A shell started through `env` (`env bash -c "curl … | sh"`), or through another shell, passed `scan` without a finding. `env` and shells are now unwrapped in any order and nesting.
 - `env -u NAME`, `-C dir`, `-S "command line"` and their long forms hid the program from every rule.
 - PowerShell parameters shortened to another prefix (`-enco`, `-comm`), written with a slash, or left out were not recognised, so an encoded or piped download passed. Arguments after `-File` are no longer mistaken for PowerShell's own.

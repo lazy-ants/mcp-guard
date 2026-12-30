@@ -7,6 +7,7 @@ import { lintTools } from "../src/lint.js";
 import { buildLock, verifyTools } from "../src/lock.js";
 import { scan } from "../src/scan.js";
 import { readToolList } from "../src/tools.js";
+import { VERSION } from "../src/version.js";
 
 const root = process.cwd();
 const rulesAt = (path: string) => scan({ paths: [path], config: EMPTY_CONFIG, cwd: root }).findings.map((f) => `${f.ruleId}:${f.target}`);
@@ -45,4 +46,12 @@ test("example secrets are obviously fake", () => {
     const text = readFileSync(join(root, "examples", file), "utf8");
     assert.match(text, /example-literal-value-do-not-use|\$\{/);
   }
+});
+
+test("the sample output in the README has the version and the totals of a real run", () => {
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const { findings, servers } = scan({ paths: ["examples/project"], config: EMPTY_CONFIG, cwd: root });
+  const count = (severity: string) => findings.filter((f) => f.severity === severity).length;
+  assert.ok(readme.includes(`mcp-guard ${VERSION} · scan · 1 file(s), ${servers} server(s)`));
+  assert.ok(readme.includes(`${count("error")} error(s), ${count("warn")} warning(s), ${count("info")} info`));
 });

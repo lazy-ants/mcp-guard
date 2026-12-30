@@ -116,7 +116,7 @@ These do not prove anything. A clean result does not make a description safe, an
 
 ```
 $ mcp-guard scan examples/project
-mcp-guard 0.1.0 · scan · 1 file(s), 5 server(s)
+mcp-guard 0.2.0 · scan · 1 file(s), 5 server(s)
 
 examples/project/.mcp.json
   error  broad-filesystem-access  filesystem  /mcpServers/filesystem/args/2
@@ -128,7 +128,7 @@ examples/project/.mcp.json
   warn   unpinned-package  memory  /mcpServers/memory/args/1
          Package "@modelcontextprotocol/server-memory" runs through npx without a pinned version: no version is given, so the newest release is fetched.
 
-4 error(s), 1 warning(s), 0 info
+3 error(s), 1 warning(s), 0 info
 ```
 
 (`fix:` lines are printed under each finding and are left out here for space.)
