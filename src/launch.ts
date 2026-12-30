@@ -269,6 +269,32 @@ function findPowerShellCommand(args: string[], bareIsCommand: boolean): { at: nu
   return undefined;
 }
 
+/** Long options of bash and fish that take the next word. */
+const SHELL_VALUE_OPTIONS = new Set(["--rcfile", "--init-file", "--init-command", "--features"]);
+
+/**
+ * Index of the text a POSIX-like shell runs, or -1 when it runs a file or standard input. The text is the first
+ * word that is not an option, wherever `-c` stands: `bash -c -e 'text'` and `bash -Cc 'text'` both run it.
+ */
+function findShellScript(args: string[]): number {
+  let fromText = false;
+  let i = 0;
+  for (; i < args.length; i++) {
+    const word = args[i] as string;
+    if (word === "--" || word === "-") {
+      i++;
+      break;
+    }
+    if (word === "--command") fromText = true; // fish
+    else if (word.startsWith("--")) i += SHELL_VALUE_OPTIONS.has(word) ? 1 : 0;
+    else if (/^[-+]./.test(word)) {
+      if (word.startsWith("-") && word.includes("c")) fromText = true;
+      if (/[oO]$/.test(word)) i++; // -o pipefail, -O extglob
+    } else break;
+  }
+  return fromText && i < args.length ? i : -1;
+}
+
 /** Recognises `cmd /c …`, `sh -c …` and `powershell -Command …` at the start of a command line. */
 function readShell(words: Words): Shell | undefined {
   const wrapperName = words.tokens[0];
@@ -284,10 +310,14 @@ function readShell(words: Words): Shell | undefined {
     return { wrapper: "cmd", script: rest.join(" "), scriptPointer: origin[at + 1] as string, wrapperName, inner: shellWords(rest, origin.slice(at + 1)) };
   }
   if (POSIX_SHELLS.has(name)) {
-    const at = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a));
-    const script = args[at + 1];
-    if (at < 0 || script === undefined) return undefined;
-    return { wrapper: "sh", script, scriptPointer: origin[at + 1] as string, wrapperName, inner: shellWords([script], [origin[at + 1] as string]) };
+    if (name === "busybox") {
+      const applet = args[0];
+      return applet !== undefined && applet !== "busybox" && POSIX_SHELLS.has(applet) ? readShell({ tokens: args, origin }) : undefined;
+    }
+    const at = findShellScript(args);
+    const script = args[at];
+    if (script === undefined) return undefined;
+    return { wrapper: "sh", script, scriptPointer: origin[at] as string, wrapperName, inner: shellWords([script], [origin[at] as string]) };
   }
   if (name === "powershell" || name === "pwsh") {
     const found = findPowerShellCommand(args, name === "powershell");
@@ -350,7 +380,20 @@ export function inspectInvocation(server: ServerEntry): Invocation {
     const tokens = shellSplit(command);
     return { tokens, origin: tokens.map(() => commandPointer), launchers, wrapper: "inline", script: [command, ...server.args].join(" "), scriptPointer: commandPointer, wrapperName: command };
   }
+  // `npx -c "text"` and `npm exec -c "text"` give the text to a shell. The packages are still in the other options.
+  const call = findNpmCall(words.tokens);
+  if (call !== undefined) return { ...words, launchers, wrapper: "sh", script: call.script, scriptPointer: words.origin[call.index] as string, wrapperName: `${baseName(words.tokens[0] as string)} -c` };
   return { ...words, ...none };
+}
+
+function findNpmCall(tokens: string[]): { script: string; index: number } | undefined {
+  const runner = baseName(tokens[0] ?? "");
+  const start = runner === "npx" ? 1 : runner === "npm" && /^(exec|x)$/i.test(tokens[1] ?? "") ? 2 : -1;
+  if (start < 0) return undefined;
+  const flag = parseArgs(tokens.slice(start), NPX_VALUE_FLAGS).flags.find((f) => (f.name === "-c" || f.name === "--call") && f.value !== undefined);
+  if (flag === undefined) return undefined;
+  const index = start + flag.index;
+  return { script: flag.value as string, index: (tokens[index] as string).includes("=") ? index : index + 1 };
 }
 
 export type Ecosystem = "npm" | "pypi" | "image";
