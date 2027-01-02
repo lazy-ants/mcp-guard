@@ -12,6 +12,7 @@ A scan can report entries that 0.2.0 let through, so a CI job may start to fail 
 - A secret written as the default of a variable (`${DB_PASSWORD:-the-password}`) passed as a reference.
 - A path that reaches a home directory or the root through `.` or `..` (`/home/me/projects/..`, `~/..`) was not reported.
 - `uvx --from "git+https://host/repo@<commit>#subdirectory=src/git"` was reported as unpinned although the commit is fixed.
+- `lint-tools` did not read `outputSchema` and `annotations`, so hidden or steering text there went unnoticed.
 
 ## [0.2.0] - 2026-12-30
 

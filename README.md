@@ -108,6 +108,8 @@ Every rule is documented with `mcp-guard explain <id>`, including the page it is
 | `excessive-length` | warn | Descriptions over 2000 characters, schema texts over 1000 |
 | `urls-in-text` | info / warn | Links; `data:`, `javascript:` and `file:` URLs are a warning |
 
+The name, title, description, input and output schema and annotations of every tool are read; icons are not.
+
 These do not prove anything. A clean result does not make a description safe, and a finding can be harmless: documentation of a file tool will mention files, and a real security tool will talk about "ignoring previous instructions". Read the finding and decide.
 
 ## Example

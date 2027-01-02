@@ -107,6 +107,7 @@ function collect(tool: Tool): Text[] {
     }
   };
   if (tool.hasInputSchema) walk(tool.inputSchema, `${base}/inputSchema`, undefined);
+  for (const key of ["outputSchema", "annotations"]) if (Object.hasOwn(tool.meta, key)) walk(tool.meta[key], `${base}/${key}`, undefined);
   return out;
 }
 
