@@ -51,9 +51,10 @@ export function parseNpmSpec(spec: string): ParsedSpec {
 export function parsePypiSpec(spec: string, atVersion = true): ParsedSpec {
   if (isPathLike(spec)) return { kind: "path", name: spec, version: undefined, pinned: true, reason: "" };
   if (/^git\+/.test(spec) || (spec.includes("://") && /\.git(@|#|$)/.test(spec))) {
-    const ref = spec.includes("#") ? undefined : gitRef(spec);
+    const source = spec.replace(/#.*$/s, ""); // "#subdirectory=..." and "#egg=..." say nothing about the version
+    const ref = gitRef(source);
     const pinned = ref !== undefined && COMMIT.test(ref);
-    return { kind: "git", name: safeUrl(spec.replace(/^git\+/, "").replace(/[@#][^/]*$/, "")), version: ref, pinned, reason: pinned ? "" : "the git reference is not a full commit hash" };
+    return { kind: "git", name: safeUrl(source.replace(/^git\+/, "").replace(/@[^/]*$/, "")), version: ref, pinned, reason: pinned ? "" : "the git reference is not a full commit hash" };
   }
   if (/^https?:\/\//i.test(spec)) return { kind: "url", name: safeUrl(spec), version: undefined, pinned: false, reason: "a download URL has no integrity check" };
   const extras = /\[[^\]]*\]/.exec(spec)?.[0] ?? "";

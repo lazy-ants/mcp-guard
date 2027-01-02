@@ -65,3 +65,18 @@ test("two packages in one entry are reported separately", () => {
   const reports = run(unpinnedPackage, { command: "npx", args: ["-p", "a", "-p", "b", "cli"] });
   assert.equal(reports.length, 2);
 });
+
+test("the fragment of a git source does not hide its commit", () => {
+  const commit = "0123456789abcdef".repeat(3).slice(0, 40);
+  const from = (spec: string) => run(unpinnedPackage, { command: "uvx", args: ["--from", spec, "mcp-server-git"] });
+  const repo = "git+https://github.com/o/servers";
+  for (const fragment of ["#subdirectory=src/git", "#egg=mcp-server-git", "#egg=x&subdirectory=src/git"]) {
+    assert.equal(from(`${repo}@${commit}${fragment}`).length, 0, fragment);
+    for (const ref of ["", "@main", "@v1.2.3"]) {
+      const hits = from(`${repo}${ref}${fragment}`);
+      assert.equal(hits.length, 1, `${ref}${fragment}`);
+      assert.match(hits[0]?.message ?? "", /"https:\/\/github\.com\/o\/servers"/);
+    }
+  }
+  assert.equal(from(`${repo}#${commit}`).length, 1, "a commit in the fragment pins nothing");
+});

@@ -11,6 +11,7 @@ A scan can report entries that 0.2.0 let through, so a CI job may start to fail 
 - A URL with a stray `%` in its user name or password (`https://user:100%@host`) ended the whole scan with an internal error, and nothing in any file was reported.
 - A secret written as the default of a variable (`${DB_PASSWORD:-the-password}`) passed as a reference.
 - A path that reaches a home directory or the root through `.` or `..` (`/home/me/projects/..`, `~/..`) was not reported.
+- `uvx --from "git+https://host/repo@<commit>#subdirectory=src/git"` was reported as unpinned although the commit is fixed.
 
 ## [0.2.0] - 2026-12-30
 
