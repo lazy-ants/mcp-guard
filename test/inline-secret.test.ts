@@ -169,3 +169,11 @@ test("the report carries the secret only in the scrub list", () => {
 test("nothing to report for an entry without credentials", () => {
   assert.equal(run(inlineSecret, { command: "npx", args: ["-y", "pkg@1.0.0", "--port", "3000"], env: { LOG_LEVEL: "debug" } }).length, 0);
 });
+
+test("a stray % in the user info of a URL is a secret like any other, not a crash", () => {
+  const hits = run(inlineSecret, { url: "https://user:50%off-zz@h.example/mcp" });
+  assert.equal(hits.length, 1);
+  assert.deepEqual(hits[0]?.secrets, ["50%off-zz"]);
+  assert.doesNotMatch(hits[0]?.message ?? "", /off-zz/);
+  assert.equal(run(inlineSecret, { command: "npx", args: ["https://%zz-token-%@h.example/mcp"] }).length, 1);
+});

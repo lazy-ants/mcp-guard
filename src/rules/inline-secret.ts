@@ -28,6 +28,15 @@ export function isSecretName(key: string): boolean {
   return SECRET_WORDS.test(normal);
 }
 
+/** The user info of a URL may hold a stray `%`, which `decodeURIComponent` refuses. */
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 const PLACEHOLDER = /^(?:<[^>]*>|\[[^\]]*\]|your[\W_].*|changeme|change[_-]me|placeholder|example|todo|tbd|none|null|undefined|redacted|secret|token|password)$/i;
 
 /**
@@ -142,8 +151,8 @@ export const inlineSecret: Rule = {
         if (query?.[2] !== undefined && !isReference(query[2])) flag(where, pointer, query[2], `A "${query[1]}" query value`);
         return;
       }
-      const user = decodeURIComponent(url.username);
-      const pass = decodeURIComponent(url.password);
+      const user = decode(url.username);
+      const pass = decode(url.password);
       if (pass !== "" && !isReference(pass)) flag(where, pointer, pass, "A password in the URL");
       else if (user !== "" && pass === "" && !isReference(user) && user.length >= 8) flag(where, pointer, user, "A credential in the URL user info");
       for (const [key, value] of url.searchParams) {

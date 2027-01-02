@@ -2,6 +2,14 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2027-01-02
+
+A scan can report entries that 0.2.0 let through, so a CI job may start to fail after the upgrade.
+
+### Fixed
+
+- A URL with a stray `%` in its user name or password (`https://user:100%@host`) ended the whole scan with an internal error, and nothing in any file was reported.
+
 ## [0.2.0] - 2026-12-30
 
 A scan can report entries that 0.1.0 let through, so a CI job may start to fail after the upgrade.
