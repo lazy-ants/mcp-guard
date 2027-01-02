@@ -225,3 +225,38 @@ test("a container command other than run starts nothing", () => {
     assert.deepEqual(inspectLaunch(server({ command: "docker", args })).packages, [], args.join(" "));
   }
 });
+
+const dotted: Array<[string, string, string]> = [
+  ["/home/me/projects/..", "/home/me", "home"],
+  ["/home/me/.", "/home/me", "home"],
+  ["/home//me", "/home/me", "home"],
+  ["/srv/../..", "/", "root"],
+  ["//", "/", "root"],
+  ["~/.", "~", "home"],
+  ["~/work/../.ssh", "~/.ssh", "sensitive"],
+  ["~/..", "/home", "all-homes"],
+  ["~/../..", "/", "root"],
+  ["~/../../etc", "/etc", "system"],
+  ["~/../other", "/home/other", "home"],
+  ["C:\\Users\\me\\app\\..", "C:/Users/me", "home"],
+  ["C:\\app\\..", "C:/", "root"],
+  ["./data", "data", "ok"],
+  ["../..", "../..", "ok"],
+  [".", ".", "ok"],
+  ["${workspaceFolder}/src/..", "${workspaceFolder}", "ok"],
+  ["${workspaceFolder}/..", "${workspaceFolder}/..", "ok"],
+  ["/srv/app..old/data", "/srv/app..old/data", "ok"],
+];
+for (const [raw, path, level] of dotted) {
+  test(`dots in a path: ${raw}`, () => {
+    assert.equal(normalisePath(raw), path);
+    assert.equal(classifyPath(raw).level, level);
+  });
+}
+
+test("a file server and a bind mount are judged by where the path leads", () => {
+  const files = run(broadFilesystemAccess, { command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem@1.0.0", "/home/me/projects/.."] });
+  assert.deepEqual(files.map((h) => h.severity), ["error"]);
+  const mount = run(broadFilesystemAccess, { command: "docker", args: ["run", "-v", "/srv/..:/host", "x:1.0"] });
+  assert.deepEqual(mount.map((h) => h.severity), ["error"]);
+});

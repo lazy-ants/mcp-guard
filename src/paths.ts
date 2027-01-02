@@ -17,8 +17,25 @@ const SYSTEM_EXACT = ["/var", "/usr", "/bin", "/sbin", "/lib", "/opt", "/mnt", "
 export function normalisePath(raw: string): string {
   let path = raw.trim().replace(/^["']|["']$/g, "").replace(/\\/g, "/");
   path = path.replace(HOME_VARIABLES, "~");
-  while (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
-  return path;
+  return resolveDots(path);
+}
+
+/** Resolves `.`, `..` and repeated slashes, which would hide where a path leads. Links are not followed. */
+function resolveDots(path: string): string {
+  const root = /^(?:[A-Za-z]:)?\//.exec(path)?.[0] ?? "";
+  const out: string[] = [];
+  for (const part of path.slice(root.length).split("/")) {
+    if (part === "" || part === ".") continue;
+    const last = out[out.length - 1];
+    if (part !== "..") out.push(part);
+    else if (last === "~") out.splice(0, 1, "/home"); // the folder that holds the home directories
+    else if (last === "/home") out.splice(0, 1, "/");
+    else if (last !== undefined && last !== "/" && last !== ".." && !/^[$%]/.test(last)) out.pop();
+    else if (root === "" && last !== "/") out.push("..");
+  }
+  const joined = root + out.join("/").replace(/^\/\//, "/");
+  if (joined === "") return path === "" ? "" : ".";
+  return joined.length > 1 && joined.endsWith("/") && !/^[A-Za-z]:\/$/.test(joined) ? joined.slice(0, -1) : joined;
 }
 
 export function looksLikePath(raw: string): boolean {
