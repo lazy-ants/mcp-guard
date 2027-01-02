@@ -177,3 +177,16 @@ test("a stray % in the user info of a URL is a secret like any other, not a cras
   assert.doesNotMatch(hits[0]?.message ?? "", /off-zz/);
   assert.equal(run(inlineSecret, { command: "npx", args: ["https://%zz-token-%@h.example/mcp"] }).length, 1);
 });
+
+test("the default of a variable is a literal", () => {
+  const secret = "hunter2-prod-9931";
+  for (const value of [`\${DB_PASSWORD:-${secret}}`, `Bearer \${DB_PASSWORD:-${secret}}`]) {
+    const hits = run(inlineSecret, { command: "node", env: { DB_PASSWORD: value } });
+    assert.deepEqual(hits.map((h) => h.secrets), [[secret]], value);
+    assert.doesNotMatch(hits[0]?.message ?? "", /hunter2/);
+  }
+  assert.equal(run(inlineSecret, { url: `https://h.example/mcp?token=\${T:-${secret}}` }).length, 1);
+  for (const value of ["${DB_PASSWORD:-}", "${DB_PASSWORD:-changeme}", "${DB_PASSWORD:-${OTHER_PASSWORD}}", "${input:db-password-prod}", "${env:DB_PASSWORD}"]) {
+    assert.equal(run(inlineSecret, { command: "node", env: { DB_PASSWORD: value } }).length, 0, value);
+  }
+});

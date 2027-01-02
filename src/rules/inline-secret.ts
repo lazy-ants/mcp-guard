@@ -39,12 +39,19 @@ function decode(text: string): string {
 
 const PLACEHOLDER = /^(?:<[^>]*>|\[[^\]]*\]|your[\W_].*|changeme|change[_-]me|placeholder|example|todo|tbd|none|null|undefined|redacted|secret|token|password)$/i;
 
+const WITH_DEFAULT = /\$\{[A-Za-z_][A-Za-z0-9_]*:-((?:[^{}]|\$\{[^{}]*\})*)\}/g;
+
+/** `${NAME:-text}` holds a literal: the text that is used when the variable is not set. */
+function withDefaults(value: string): string {
+  return value.replace(WITH_DEFAULT, "$1");
+}
+
 /**
  * True when the value carries no literal secret: it is empty, a placeholder, or built only
  * from variable references such as `${TOKEN}`, `${env:TOKEN}`, `${input:key}`, `$TOKEN`, `%TOKEN%`.
  */
 export function isReference(value: string): boolean {
-  const trimmed = value.trim();
+  const trimmed = withDefaults(value).trim();
   if (trimmed === "" || PLACEHOLDER.test(trimmed)) return true;
   if (/x{6,}|\*{3,}|\.{3}/i.test(trimmed)) return true;
   const rest = trimmed
@@ -103,7 +110,8 @@ export const inlineSecret: Rule = {
         flag(where, pointer, shape.secret, `A ${shape.label}`);
         return;
       }
-      if (byName && !isReference(value) && looksLikeSecretValue(value)) flag(where, pointer, stripScheme(value), `A literal value for "${key}"`);
+      const literal = withDefaults(value);
+      if (byName && !isReference(literal) && looksLikeSecretValue(literal)) flag(where, pointer, stripScheme(literal), `A literal value for "${key}"`);
     };
 
     for (const pair of server.env) checkValue(`env "${pair.key}"`, pair.pointer, pair.key, pair.value, isSecretName(pair.key));
