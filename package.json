@@ -1,6 +1,6 @@
 {
   "name": "@lazy-ants/mcp-guard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Static, offline scanner for MCP client configs, with tool-definition pinning and a poisoning linter",
   "license": "MIT",
   "author": "Lazy Ants",

@@ -118,7 +118,7 @@ These do not prove anything. A clean result does not make a description safe, an
 
 ```
 $ mcp-guard scan examples/project
-mcp-guard 0.2.0 · scan · 1 file(s), 5 server(s)
+mcp-guard 0.3.0 · scan · 1 file(s), 5 server(s)
 
 examples/project/.mcp.json
   error  broad-filesystem-access  filesystem  /mcpServers/filesystem/args/2
